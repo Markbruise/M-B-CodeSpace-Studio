@@ -1,0 +1,96 @@
+package com.markbruise.codespace
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val studioApplication = application as StudioApplication
+        val settingsRepository = studioApplication.settingsRepository
+        setContent {
+            StudioApp(
+                settingsRepository = settingsRepository,
+                projectStore = studioApplication.projectStore,
+                gitHubIntegration = studioApplication.gitHubIntegration,
+                aiAssistantService = studioApplication.aiAssistantService,
+                extensionManager = studioApplication.extensionManager,
+                updateCenterRepository = studioApplication.updateCenterRepository,
+            )
+        }
+        automaticallyCheckForUpdates(studioApplication)
+    }
+
+    private fun automaticallyCheckForUpdates(application: StudioApplication) {
+        lifecycleScope.launch {
+            try {
+                val manifest = withContext(Dispatchers.IO) {
+                    application.updateCenterRepository.checkIfDue(BuildConfig.VERSION_NAME)
+                } ?: return@launch
+                if (manifest.isNewerThan(BuildConfig.VERSION_NAME)) {
+                    postUpdateNotification(manifest.version)
+                }
+            } catch (error: IOException) {
+                android.util.Log.w(
+                    UPDATE_NOTIFICATION_CHANNEL,
+                    "Automatic update check failed; the Update Center can retry.",
+                    error,
+                )
+            }
+        }
+    }
+
+    private fun postUpdateNotification(version: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            manager.getNotificationChannel(UPDATE_NOTIFICATION_CHANNEL) == null
+        ) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    UPDATE_NOTIFICATION_CHANNEL,
+                    "Studio updates",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ),
+            )
+        }
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = android.app.Notification.Builder(this, UPDATE_NOTIFICATION_CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("M-B CodeSpace Studio update available")
+            .setContentText("Version $version is ready to review in Settings.")
+            .setContentIntent(openApp)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(UPDATE_NOTIFICATION_ID, notification)
+    }
+
+    private companion object {
+        const val UPDATE_NOTIFICATION_CHANNEL = "studio-updates"
+        const val UPDATE_NOTIFICATION_ID = 3001
+    }
+}

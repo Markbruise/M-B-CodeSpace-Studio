@@ -33,3 +33,29 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Local Android configuration
+local.properties
+
+# Gradle and Kotlin caches
+.gradle/
+.kotlin/
+
+# Build outputs
+**/build/
+*.apk
+*.aab
+*.dex
+*.class
+
+# Local secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.key
+
+# IDE temporary files
+.idea/
+.vscode/

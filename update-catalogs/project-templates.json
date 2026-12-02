@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "templates": [
+    {
+      "id": "remote-static-web",
+      "title": "Static Web Starter",
+      "description": "A small HTML, CSS, and JavaScript project from the verified remote catalog.",
+      "language": "HTML/CSS/JavaScript",
+      "files": {
+        "index.html": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Web Starter</title>\n  <link rel=\"stylesheet\" href=\"styles.css\">\n</head>\n<body>\n  <main><h1>Web Starter</h1><p id=\"status\">Edit this project to get started.</p></main>\n  <script src=\"app.js\"></script>\n</body>\n</html>\n",
+        "styles.css": "body { font-family: system-ui, sans-serif; margin: 2rem; }\nmain { max-width: 48rem; margin: 10vh auto; }\n",
+        "app.js": "document.querySelector(\"#status\").textContent = \"Your project is ready.\";\n"
+      }
+    }
+  ]
+}

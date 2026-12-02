@@ -1,0 +1,188 @@
+name: Signed Android Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: production-release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require production sign-off
+        env:
+          DEVICE_VALIDATION: ${{ vars.PRODUCTION_DEVICE_VALIDATION }}
+          GITHUB_CLIENT_ID: ${{ vars.GITHUB_CLIENT_ID }}
+        run: |
+          if [ "$DEVICE_VALIDATION" != "passed" ]; then
+            echo "Set production-release variable PRODUCTION_DEVICE_VALIDATION=passed only after completing the device release checklist." >&2
+            exit 1
+          fi
+          if [ -z "$GITHUB_CLIENT_ID" ]; then
+            echo "Set the public GitHub OAuth client ID as the GITHUB_CLIENT_ID environment variable." >&2
+            exit 1
+          fi
+
+      - name: Verify tag, app version, and release notes
+        run: |
+          version="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)"
+          if [ -z "$version" ] || [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "The release tag must match the app versionName (expected v$version)." >&2
+            exit 1
+          fi
+          test -s "docs/release-notes/$version.md"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Prepare temporary release keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "Configure RELEASE_KEYSTORE_BASE64 in the protected production-release environment." >&2
+            exit 1
+          fi
+          key_file="$RUNNER_TEMP/codespace-release.jks"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$key_file"
+          chmod 600 "$key_file"
+
+      - name: Validate, build, and sign release artifacts
+        env:
+          GITHUB_CLIENT_ID: ${{ vars.GITHUB_CLIENT_ID }}
+          RELEASE_STORE_FILE: ${{ runner.temp }}/codespace-release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon check lintDebug assembleDebug assembleRelease bundleRelease
+
+      - name: Verify signatures and calculate artifact hashes
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/release/app-release.apk"
+          aab="app/build/outputs/bundle/release/app-release.aab"
+          aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          badging="$("$aapt" dump badging "$apk")"
+          manifest_dump="$("$aapt" dump xmltree "$apk" AndroidManifest.xml)"
+          grep -q "sdkVersion:'30'" <<< "$badging"
+          grep -Eq 'screenOrientation.*0x6' <<< "$manifest_dump"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/release-apk-entries.txt"
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            if ! grep -q "^lib/$abi/" "$RUNNER_TEMP/release-apk-entries.txt"; then
+              echo "Release APK is missing the $abi native libraries." >&2
+              exit 1
+            fi
+          done
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          jarsigner -verify -certs "$aab"
+          sha256sum "$apk" "$aab" > app/build/outputs/SHA256SUMS
+
+      - name: Create update manifest
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p app/build/outputs/update-center
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          if not tag.startswith("v"):
+              raise SystemExit("Release tags must begin with v.")
+          version = tag[1:]
+          if not all(part.isdigit() for part in version.split(".")) or len(version.split(".")) != 3:
+              raise SystemExit("Release tags must use vMAJOR.MINOR.PATCH.")
+          sources = {
+              "apk": ("app-release.apk", Path("app/build/outputs/apk/release/app-release.apk")),
+              "projectTemplates": (
+                  "project-templates.json",
+                  Path("update-catalogs/project-templates.json"),
+              ),
+              "aiProviderCatalog": (
+                  "ai-provider-catalog.json",
+                  Path("update-catalogs/ai-provider-catalog.json"),
+              ),
+          }
+          assets = {}
+          for key, (name, path) in sources.items():
+              assets[key] = {
+                  "name": name,
+                  "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+              }
+          manifest = {
+              "schemaVersion": 1,
+              "version": version,
+              **assets,
+          }
+          output = Path("app/build/outputs/update-center/update-manifest.json")
+          output.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Test release APK on API 30 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          script: |
+            set -euo pipefail
+            ./gradlew --no-daemon connectedDebugAndroidTest
+            adb uninstall com.markbruise.codespace
+            adb install -r app/build/outputs/apk/release/app-release.apk
+            adb shell am force-stop com.markbruise.codespace
+            launch_output="$(adb shell am start -W -n com.markbruise.codespace/.MainActivity)"
+            printf '%s\n' "$launch_output"
+            printf '%s\n' "$launch_output" | grep -q 'Status: ok'
+            sleep 5
+            adb shell pidof com.markbruise.codespace
+
+      - name: Publish versioned GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --title "M-B CodeSpace Studio $version" \
+            --notes-file "docs/release-notes/$version.md" \
+            "app/build/outputs/apk/release/app-release.apk" \
+            "app/build/outputs/bundle/release/app-release.aab" \
+            "app/build/outputs/SHA256SUMS" \
+            "app/build/outputs/update-center/update-manifest.json" \
+            "update-catalogs/project-templates.json" \
+            "update-catalogs/ai-provider-catalog.json"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-reports-${{ github.ref_name }}
+          path: |
+            app/build/reports/
+            app/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 30

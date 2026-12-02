@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "providers": [
+    {
+      "id": "OPENAI",
+      "recommendedModels": ["gpt-4o-mini"]
+    },
+    {
+      "id": "GEMINI",
+      "recommendedModels": ["gemini-2.0-flash"]
+    },
+    {
+      "id": "ANTHROPIC",
+      "recommendedModels": ["claude-3-5-haiku-latest"]
+    }
+  ]
+}
