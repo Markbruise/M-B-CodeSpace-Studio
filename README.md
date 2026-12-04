@@ -44,13 +44,19 @@ in the editor. App project folders are excluded from Android cloud backup and
 device transfer; export a ZIP before uninstalling, resetting, or migrating a
 device.
 
-## Local diagnostics (Phase 2B.3)
+## Local diagnostics (Phase 2B.4)
 
 The Problems panel analyzes currently open editor buffers locally and reports
 selected markers for JavaScript/TypeScript debugger statements, TODO markers,
 trailing whitespace, and malformed JSON. Findings include severity, file,
 1-based line/column, and a stable rule code. Trailing-whitespace and debugger
 statement rules provide conservative line-level quick fixes.
+
+Edits are analyzed after a 350 ms quiet period on a background dispatcher.
+Saving or reopening a file also schedules a fresh analysis. The active editor
+shows severity-colored diagnostic underlines, gutter markers, and subtle
+line highlighting. Selecting a Problems entry navigates to its exact 1-based
+line and column; findings from other open files remain available in Problems.
 
 These checks are lightweight heuristics, not compiler output, type checking,
 a language server, or full language linting.
@@ -81,11 +87,12 @@ states that mobile browsers/mobile web frameworks are unsupported.
 
 The UI does not pretend that unimplemented services work: terminal execution,
 Android shell commands, Node.js, executable extensions, debugging, and
-diagnostics remain unavailable. Extension packages can be imported and managed,
-but their contents are inert and are never loaded or executed. Marketplace
-downloads require HTTPS and a catalog SHA-256; this is integrity checking, not
-a publisher signature. Permission choices are recorded but do not grant
-capabilities until an isolated runtime exists. See the
+compiler and language-server diagnostics remain unavailable. Extension
+packages can be imported and managed, but their contents are inert and are
+never loaded or executed. Marketplace downloads require HTTPS and a catalog
+SHA-256; this is integrity checking, not a publisher signature. Permission
+choices are recorded but do not grant capabilities until an isolated runtime
+exists. See the
 [extension SDK](docs/extensions.md) for the package and catalog formats.
 
 The first execution stage is a genuine WebView preview: project

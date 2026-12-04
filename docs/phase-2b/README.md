@@ -8,21 +8,17 @@
 - Added unit tests for the diagnostic rules.
 - Kept the runtime boundary explicit: diagnostics do not execute project code, and do not claim to be a compiler, debugger, terminal, or Android build system.
 
-## Validation status
+## Initial Phase 2B validation status (historical)
 
-The Gradle unit-test task was attempted, but the environment could not resolve `services.gradle.org` to download the configured Gradle distribution. No test pass or APK build is claimed. Run:
+The initial Gradle unit-test attempt could not resolve `services.gradle.org`
+to download the configured Gradle distribution. Phase 2B.4's later unit-test
+validation is recorded below. An APK build was not performed for the initial
+increment. The broader validation commands remain:
 
 ```sh
 ./gradlew --no-daemon :app:testDebugUnitTest
 ./gradlew --no-daemon check lintDebug assembleDebug
 ```
-
-## Next Phase 2B work
-
-1. Add a proper diagnostics abstraction and language-specific parsers rather than regex-only checks.
-2. Add editor navigation from a finding to its file and line.
-3. Design a constrained, user-consented runtime only after process isolation, resource limits, lifecycle handling, and device testing are established.
-4. Add a reproducible Android SDK build pipeline before advertising Android build/deploy support.
 
 ## Phase 2B.2 — Editor diagnostics integration
 
@@ -32,3 +28,19 @@ The Gradle unit-test task was attempted, but the environment could not resolve `
 - Diagnostics refresh after a short idle delay to avoid scanning on every keystroke.
 - The Problems panel describes its scope as currently open editor buffers; it does not claim compiler or language-server coverage.
 - Diagnostics remain read-only and never execute project code.
+
+## Phase 2B.4 — Real-time editor diagnostics
+
+- Added cancellable 350 ms debounced diagnostics over immutable open-buffer snapshots; analysis runs on `Dispatchers.Default`.
+- Refreshes diagnostics after edits, successful saves, and file opens.
+- Added Sora severity underlines, gutter markers, and line highlighting while retaining the existing editor language and syntax styling.
+- Problems navigation now selects the exact reported line and column.
+- Added unit tests for debounce/coalescing, edit refresh, coordinate conversion, and multiple findings in one file.
+- See [the Phase 2B.4 implementation notes](PHASE-2B.4.md).
+
+## Next Phase 2B work
+
+1. Add a proper diagnostics abstraction and language-specific parsers rather than regex-only checks.
+2. Expand diagnostics only when reliable parsers and language tooling can be supported on target devices.
+3. Design a constrained, user-consented runtime only after process isolation, resource limits, lifecycle handling, and device testing are established.
+4. Add a reproducible Android SDK build pipeline before advertising Android build/deploy support.

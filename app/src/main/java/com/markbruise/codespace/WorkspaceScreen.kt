@@ -7,9 +7,17 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import io.github.rosemoe.sora.lang.diagnostic.DiagnosticDetail
+import io.github.rosemoe.sora.lang.diagnostic.DiagnosticsContainer
+import io.github.rosemoe.sora.lang.diagnostic.DiagnosticRegion
+import io.github.rosemoe.sora.lang.styling.Styles
+import io.github.rosemoe.sora.lang.styling.color.ConstColor
+import io.github.rosemoe.sora.lang.styling.line.LineBackground
+import io.github.rosemoe.sora.lang.styling.line.LineGutterBackground
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorSearcher
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
+import io.github.rosemoe.sora.widget.style.DiagnosticIndicatorStyle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -105,15 +113,17 @@ fun WorkspaceScreen(
     val dirtyFiles = remember { mutableStateListOf<String>() }
     var editorDiagnostics by remember { mutableStateOf<List<ProjectDiagnostic>>(emptyList()) }
     var pendingDiagnosticNavigation by remember { mutableStateOf<ProjectDiagnostic?>(null) }
+    var diagnosticsRefreshVersion by remember { mutableIntStateOf(0) }
 
+    val diagnosticScheduler = remember(scope) {
+        EditorDiagnosticScheduler(scope) { editorDiagnostics = it }
+    }
+    DisposableEffect(diagnosticScheduler) {
+        onDispose { diagnosticScheduler.cancel() }
+    }
     val diagnosticsSnapshot = contents.toMap()
-    LaunchedEffect(diagnosticsSnapshot) {
-        delay(350)
-        editorDiagnostics = if (diagnosticsSnapshot.isEmpty()) {
-            emptyList()
-        } else {
-            ProjectDiagnostics.analyzeAll(diagnosticsSnapshot)
-        }
+    LaunchedEffect(diagnosticsSnapshot, diagnosticsRefreshVersion) {
+        diagnosticScheduler.schedule(diagnosticsSnapshot)
     }
     var activeFile by rememberSaveable { mutableStateOf(store.activeFile()) }
     var projectName by rememberSaveable { mutableStateOf(store.activeProject()) }
@@ -209,6 +219,7 @@ fun WorkspaceScreen(
             if (name !in tabs) tabs.add(name)
             activeFile = name
             isDirty = name in dirtyFiles
+            diagnosticsRefreshVersion++
             store.saveActiveFile(name)
             store.saveTabs(tabs.toList())
             return
@@ -220,6 +231,7 @@ fun WorkspaceScreen(
                 }
                 if (name !in tabs) tabs.add(name)
                 contents[name] = value
+                diagnosticsRefreshVersion++
                 activeFile = name
                 if (withContext(Dispatchers.IO) { store.readRecovery(name) } != null &&
                     name !in dirtyFiles
@@ -351,6 +363,7 @@ fun WorkspaceScreen(
                 }
                 isDirty = activeFile?.let { it in dirtyFiles } == true
                 errorMessage = null
+                diagnosticsRefreshVersion++
                 onSaved?.invoke()
             } catch (error: IOException) {
                 errorMessage = error.message ?: "Could not save the selected file."
@@ -709,8 +722,9 @@ fun WorkspaceScreen(
                                     onSave = { saveActiveFile() },
                                     onNewFile = ::requestNewFile,
                                     onClose = { closeFile(activeFile.orEmpty()) },
-                                    jumpToLine = pendingDiagnosticNavigation
-                                        ?.takeIf { it.file == activeFile }?.line,
+                                    jumpToDiagnostic = pendingDiagnosticNavigation
+                                        ?.takeIf { it.file == activeFile },
+                                    diagnostics = editorDiagnostics.filter { it.file == activeFile },
                                     onJumpHandled = { pendingDiagnosticNavigation = null },
                                 )
                             }
@@ -1644,7 +1658,8 @@ private fun EditorSurface(
     onSave: () -> Unit,
     onNewFile: () -> Unit,
     onClose: () -> Unit,
-    jumpToLine: Int? = null,
+    jumpToDiagnostic: ProjectDiagnostic? = null,
+    diagnostics: List<ProjectDiagnostic> = emptyList(),
     onJumpHandled: () -> Unit = {},
 ) {
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -1654,15 +1669,20 @@ private fun EditorSurface(
     var showCommandPalette by rememberSaveable { mutableStateOf(false) }
     var findText by rememberSaveable { mutableStateOf("") }
     var replaceText by rememberSaveable { mutableStateOf("") }
+    var lastDiagnosticSource by remember { mutableStateOf<String?>(null) }
+    var lastRenderedDiagnostics by remember { mutableStateOf<List<ProjectDiagnostic>?>(null) }
+    val decoratedDiagnosticLines = remember { mutableSetOf<Int>() }
 
     DisposableEffect(editor) {
         onDispose { editor?.release() }
     }
 
-    LaunchedEffect(jumpToLine, editor) {
-        val targetLine = jumpToLine
-        if (targetLine != null && editor != null) {
-            editor?.setSelection((targetLine - 1).coerceAtLeast(0), 0)
+    LaunchedEffect(jumpToDiagnostic, editor) {
+        val target = jumpToDiagnostic
+        if (target != null && editor != null) {
+            val position = target.toEditorPosition()
+            editor?.setSelection(position.line, position.column)
+            editor?.ensureSelectionVisible()
             onJumpHandled()
         }
     }
@@ -1794,6 +1814,7 @@ private fun EditorSurface(
                     contentDescription = "Code editor text"
                     setTextSize(13f)
                     setLineNumberEnabled(true)
+                    setDiagnosticIndicatorStyle(DiagnosticIndicatorStyle.WAVY_LINE)
                     setEditorLanguage(StudioCodeLanguage(StudioFileLanguage.fromFileName(fileName)))
                     setOnKeyListener { _, keyCode, keyEvent ->
                         if (keyEvent.action != KeyEvent.ACTION_DOWN || !keyEvent.isCtrlPressed) {
@@ -1823,10 +1844,82 @@ private fun EditorSurface(
             update = { current ->
                 if (current.colorScheme !== editorScheme) current.setColorScheme(editorScheme)
                 if (current.text.toString() != value) current.setText(value)
+                if (lastDiagnosticSource != value || lastRenderedDiagnostics != diagnostics) {
+                    applyEditorDiagnostics(current, diagnostics, decoratedDiagnosticLines, darkTheme)
+                    lastDiagnosticSource = value
+                    lastRenderedDiagnostics = diagnostics
+                }
                 editor = current
             },
         )
     }
+}
+
+private fun applyEditorDiagnostics(
+    editor: CodeEditor,
+    diagnostics: List<ProjectDiagnostic>,
+    decoratedLines: MutableSet<Int>,
+    darkTheme: Boolean,
+) {
+    val content = editor.text
+    val regions = diagnostics.mapNotNull { finding ->
+        val line = (finding.line - 1).coerceIn(0, content.lineCount - 1)
+        val lineText = content.getLineString(line)
+        val column = (finding.column - 1).coerceIn(0, lineText.length)
+        val start = content.getCharIndex(line, column)
+        val end = (start + 1).coerceAtMost(content.length)
+        if (end <= start) return@mapNotNull null
+        val severity = when (finding.severity) {
+            ProjectDiagnostic.Severity.ERROR -> DiagnosticRegion.SEVERITY_ERROR
+            ProjectDiagnostic.Severity.WARNING -> DiagnosticRegion.SEVERITY_WARNING
+            ProjectDiagnostic.Severity.INFO -> DiagnosticRegion.SEVERITY_TYPO
+        }
+        DiagnosticRegion(start, end, severity).apply {
+            detail = DiagnosticDetail(finding.message, finding.message, emptyList(), finding.code)
+        }
+    }
+    editor.setDiagnostics(DiagnosticsContainer().apply { addDiagnostics(regions) })
+
+    val styles: Styles = editor.styles ?: return
+    val lineSeverities = diagnostics
+        .filter { it.line in 1..content.lineCount }
+        .groupBy { it.line - 1 }
+        .mapValues { (_, findings) ->
+            findings.maxBy { finding ->
+                when (finding.severity) {
+                    ProjectDiagnostic.Severity.ERROR -> 3
+                    ProjectDiagnostic.Severity.WARNING -> 2
+                    ProjectDiagnostic.Severity.INFO -> 1
+                }
+            }.severity
+        }
+    (decoratedLines + lineSeverities.keys).forEach { line ->
+        styles.eraseLineStyle(line, LineBackground::class.java)
+        styles.eraseLineStyle(line, LineGutterBackground::class.java)
+    }
+    decoratedLines.clear()
+    lineSeverities.forEach { (line, severity) ->
+        val rgb = when (severity) {
+            ProjectDiagnostic.Severity.ERROR -> android.graphics.Color.rgb(225, 65, 75)
+            ProjectDiagnostic.Severity.WARNING -> android.graphics.Color.rgb(230, 160, 45)
+            ProjectDiagnostic.Severity.INFO -> android.graphics.Color.rgb(70, 135, 220)
+        }
+        val backgroundAlpha = if (darkTheme) 34 else 22
+        val red = android.graphics.Color.red(rgb)
+        val green = android.graphics.Color.green(rgb)
+        val blue = android.graphics.Color.blue(rgb)
+        styles.addLineStyle(
+            LineBackground(
+                line,
+                ConstColor(android.graphics.Color.argb(backgroundAlpha, red, green, blue)),
+            ),
+        )
+        styles.addLineStyle(
+            LineGutterBackground(line, ConstColor(android.graphics.Color.argb(90, red, green, blue))),
+        )
+        decoratedLines += line
+    }
+    editor.setStyles(styles)
 }
 
 private fun studioEditorColorScheme(darkTheme: Boolean): EditorColorScheme {

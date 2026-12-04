@@ -8,6 +8,7 @@ class ProjectDiagnosticsTest {
     @Test
     fun reportsIndependentFindingsOnSameLine() {
         val findings = ProjectDiagnostics.analyze("src/app.js", "debugger; // TODO  ")
+        assertEquals(3, findings.size)
         assertTrue(findings.any { it.code == "debugger" })
         assertTrue(findings.any { it.code == "todo" })
         assertTrue(findings.any { it.code == "trailing-whitespace" })
