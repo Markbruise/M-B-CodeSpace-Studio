@@ -1,8 +1,8 @@
 # M-B CodeSpace Studio Extension SDK
 
-**SDK format:** 1  
-**Extension API:** 1  
-**Studio compatibility:** M-B Studio 0.1.0  
+**SDK format:** 1
+**Extension API:** 1
+**Studio compatibility:** M-B Studio 0.1.0
 **Current runtime status:** package management only; extension code is not loaded or executed.
 
 ## Package format
