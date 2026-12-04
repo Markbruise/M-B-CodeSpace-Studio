@@ -30,6 +30,11 @@ enum class StudioFileLanguage(
     MARKDOWN(emptySet(), supportsBlockComments = false, supportsLineComments = false),
     XML(emptySet(), markup = true),
     KOTLIN(setOf("as", "break", "by", "class", "companion", "const", "constructor", "continue", "data", "else", "enum", "false", "for", "fun", "if", "import", "in", "interface", "is", "it", "lateinit", "null", "object", "open", "override", "package", "private", "protected", "public", "return", "sealed", "super", "this", "throw", "true", "try", "typealias", "val", "var", "when", "while")),
+    PYTHON(setOf("and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "False", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "None", "nonlocal", "not", "or", "pass", "raise", "return", "True", "try", "while", "with", "yield"), supportsBlockComments = false),
+    JAVA(setOf("abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const", "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float", "for", "if", "implements", "import", "instanceof", "int", "interface", "long", "native", "new", "package", "private", "protected", "public", "return", "short", "static", "super", "switch", "synchronized", "this", "throw", "throws", "try", "void", "volatile", "while")),
+    C(setOf("auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register", "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void", "volatile", "while")),
+    CPP(setOf("alignas", "alignof", "auto", "bool", "break", "case", "catch", "char", "class", "const", "constexpr", "continue", "decltype", "default", "delete", "do", "double", "else", "enum", "explicit", "export", "extern", "false", "float", "for", "friend", "if", "inline", "int", "long", "namespace", "new", "nullptr", "operator", "private", "protected", "public", "return", "short", "signed", "sizeof", "static", "struct", "switch", "template", "this", "throw", "true", "try", "typedef", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "while")),
+    PHP(setOf("abstract", "and", "array", "as", "break", "callable", "case", "catch", "class", "clone", "const", "continue", "declare", "default", "do", "echo", "else", "elseif", "endfor", "endforeach", "extends", "final", "for", "foreach", "function", "if", "implements", "include", "instanceof", "interface", "namespace", "new", "or", "private", "protected", "public", "require", "return", "static", "switch", "throw", "trait", "try", "use", "var", "while", "xor")),
     PLAIN_TEXT(emptySet(), supportsBlockComments = false, supportsLineComments = false);
 
     companion object {
@@ -43,6 +48,11 @@ enum class StudioFileLanguage(
                 "md", "markdown" -> MARKDOWN
                 "xml", "svg" -> XML
                 "kt", "kts" -> KOTLIN
+                "py", "pyw" -> PYTHON
+                "java" -> JAVA
+                "c", "h" -> C
+                "cc", "cpp", "cxx", "hpp", "hh", "hxx" -> CPP
+                "php", "phtml" -> PHP
                 else -> PLAIN_TEXT
             }
     }
@@ -126,7 +136,8 @@ class StudioCodeLanguage(private val fileLanguage: StudioFileLanguage) : EmptyLa
                         EditorColorScheme.COMMENT
                     }
                     !language.markup && language.supportsLineComments &&
-                        line.startsWith("//", index) -> {
+                        (line.startsWith("//", index) ||
+                            (language in setOf(StudioFileLanguage.PYTHON, StudioFileLanguage.PHP) && line[index] == '#')) -> {
                         index = line.length
                         EditorColorScheme.COMMENT
                     }

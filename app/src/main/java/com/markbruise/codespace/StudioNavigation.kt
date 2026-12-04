@@ -255,12 +255,20 @@ fun SourceControlScreen(
 }
 
 @Composable
-fun StudioCapabilityScreen(route: String, onOpenHome: () -> Unit) {
+fun StudioCapabilityScreen(
+    route: String,
+    onOpenHome: () -> Unit,
+    projectStore: StudioProjectStore? = null,
+) {
+    if (route == "development" && projectStore != null) {
+        ProjectDevelopmentScreen(projectStore, onOpenHome)
+        return
+    }
     val (title, description, status) = when (route) {
         "development" -> Triple(
             "Development",
             "The integrated workspace supports code editing and a sandboxed, local HTML/CSS/JavaScript preview.",
-            "An operating-system terminal, Python/Java/Kotlin runtimes, debugger, and Android build runtime are not enabled.",
+            "An operating-system terminal, language runtimes, debugger, and Android build runtime are not enabled.",
         )
         else -> Triple(
             "Build & Deploy",
@@ -282,6 +290,86 @@ fun StudioCapabilityScreen(route: String, onOpenHome: () -> Unit) {
             )
         }
         Button(onClick = onOpenHome) { Text("Open workspace") }
+    }
+}
+
+@Composable
+private fun ProjectDevelopmentScreen(
+    store: StudioProjectStore,
+    onOpenHome: () -> Unit,
+) {
+    var findings by remember { mutableStateOf<List<ProjectDiagnostic>?>(null) }
+    var scanning by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val projectName = remember(store) { runCatching { store.activeProject() }.getOrDefault("Current project") }
+
+    Column(
+        Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Development", style = MaterialTheme.typography.titleLarge)
+        Text("Project: $projectName", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Run read-only checks for supported source and JSON files. These checks are advisory, not a compiler or debugger.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                enabled = !scanning,
+                onClick = {
+                    scanning = true
+                    error = null
+                    scope.launch {
+                        try {
+                            findings = withContext(Dispatchers.IO) {
+                                store.listFiles()
+                                    .filter { it.substringAfterLast('.', "").lowercase() in setOf("kt", "kts", "java", "js", "jsx", "ts", "tsx", "py", "json") }
+                                    .take(500)
+                                    .associateWith { store.readFile(it) }
+                                    .let(ProjectDiagnostics::analyzeAll)
+                            }
+                        } catch (failure: Exception) {
+                            error = failure.message ?: "Could not inspect this project."
+                        } finally {
+                            scanning = false
+                        }
+                    }
+                },
+            ) { Text(if (scanning) "Scanning…" else "Run diagnostics") }
+            Button(onClick = onOpenHome) { Text("Workspace") }
+        }
+        if (scanning) CircularProgressIndicator()
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        findings?.let { results ->
+            val warningCount = results.count { it.severity == ProjectDiagnostic.Severity.WARNING }
+            val errorCount = results.count { it.severity == ProjectDiagnostic.Severity.ERROR }
+            Text("Results: ${results.size} findings · $errorCount errors · $warningCount warnings")
+            if (results.isEmpty()) {
+                Text("No findings from the available checks.")
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    results.forEach { finding ->
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    "${finding.severity} · ${finding.file}:${finding.line}:${finding.column} · ${finding.code}",
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(finding.message, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Text(
+                "Runtime status: WebView preview is available for local web projects. Terminal, language execution, debugging, and Android builds are not enabled yet.",
+                Modifier.padding(16.dp),
+                color = MaterialTheme.colorScheme.tertiary,
+            )
+        }
     }
 }
 

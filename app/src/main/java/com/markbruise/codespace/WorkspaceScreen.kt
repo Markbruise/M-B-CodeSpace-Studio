@@ -103,6 +103,18 @@ fun WorkspaceScreen(
     val tabs = remember { mutableStateListOf<String>() }
     val contents = remember { mutableStateMapOf<String, String>() }
     val dirtyFiles = remember { mutableStateListOf<String>() }
+    var editorDiagnostics by remember { mutableStateOf<List<ProjectDiagnostic>>(emptyList()) }
+    var pendingDiagnosticNavigation by remember { mutableStateOf<ProjectDiagnostic?>(null) }
+
+    val diagnosticsSnapshot = contents.toMap()
+    LaunchedEffect(diagnosticsSnapshot) {
+        delay(350)
+        editorDiagnostics = if (diagnosticsSnapshot.isEmpty()) {
+            emptyList()
+        } else {
+            ProjectDiagnostics.analyzeAll(diagnosticsSnapshot)
+        }
+    }
     var activeFile by rememberSaveable { mutableStateOf(store.activeFile()) }
     var projectName by rememberSaveable { mutableStateOf(store.activeProject()) }
     var isDirty by rememberSaveable { mutableStateOf(false) }
@@ -697,6 +709,9 @@ fun WorkspaceScreen(
                                     onSave = { saveActiveFile() },
                                     onNewFile = ::requestNewFile,
                                     onClose = { closeFile(activeFile.orEmpty()) },
+                                    jumpToLine = pendingDiagnosticNavigation
+                                        ?.takeIf { it.file == activeFile }?.line,
+                                    onJumpHandled = { pendingDiagnosticNavigation = null },
                                 )
                             }
                         }
@@ -876,6 +891,29 @@ fun WorkspaceScreen(
                         store.savePanel("bottom_expanded", false)
                     },
                     onClearOutput = { executionOutput.clear() },
+                    diagnostics = editorDiagnostics,
+                    onDiagnosticClick = { finding ->
+                        if (finding.file.isNotBlank()) {
+                            pendingDiagnosticNavigation = finding
+                            openFile(finding.file)
+                            bottomView = "Problems"
+                            bottomExpanded = true
+                            store.saveSelection("bottom_view", bottomView)
+                            store.savePanel("bottom_expanded", true)
+                        }
+                    },
+                    onApplyQuickFix = { diagnostic ->
+                        val fix = diagnostic.quickFix ?: return@BottomPanel
+                        val current = contents[diagnostic.file] ?: return@BottomPanel
+                        val lines = current.split("\n").toMutableList()
+                        val index = diagnostic.line - 1
+                        if (index in lines.indices) {
+                            lines[index] = fix.replacement
+                            contents[diagnostic.file] = lines.joinToString("\n")
+                            if (diagnostic.file !in dirtyFiles) dirtyFiles.add(diagnostic.file)
+                            if (diagnostic.file == activeFile) isDirty = true
+                        }
+                    },
                 )
             }
         }
@@ -898,6 +936,29 @@ fun WorkspaceScreen(
                     },
                     onHide = { compactBottomOpen = false },
                     onClearOutput = { executionOutput.clear() },
+                    diagnostics = editorDiagnostics,
+                    onDiagnosticClick = { finding ->
+                        if (finding.file.isNotBlank()) {
+                            pendingDiagnosticNavigation = finding
+                            openFile(finding.file)
+                            bottomView = "Problems"
+                            bottomExpanded = true
+                            store.saveSelection("bottom_view", bottomView)
+                            store.savePanel("bottom_expanded", true)
+                        }
+                    },
+                    onApplyQuickFix = { diagnostic ->
+                        val fix = diagnostic.quickFix ?: return@BottomPanel
+                        val current = contents[diagnostic.file] ?: return@BottomPanel
+                        val lines = current.split("\n").toMutableList()
+                        val index = diagnostic.line - 1
+                        if (index in lines.indices) {
+                            lines[index] = fix.replacement
+                            contents[diagnostic.file] = lines.joinToString("\n")
+                            if (diagnostic.file !in dirtyFiles) dirtyFiles.add(diagnostic.file)
+                            if (diagnostic.file == activeFile) isDirty = true
+                        }
+                    },
                 )
             }
         }
@@ -1583,16 +1644,27 @@ private fun EditorSurface(
     onSave: () -> Unit,
     onNewFile: () -> Unit,
     onClose: () -> Unit,
+    jumpToLine: Int? = null,
+    onJumpHandled: () -> Unit = {},
 ) {
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val editorScheme = remember(darkTheme) { studioEditorColorScheme(darkTheme) }
     var editor by remember { mutableStateOf<CodeEditor?>(null) }
     var showFindReplace by rememberSaveable { mutableStateOf(false) }
+    var showCommandPalette by rememberSaveable { mutableStateOf(false) }
     var findText by rememberSaveable { mutableStateOf("") }
     var replaceText by rememberSaveable { mutableStateOf("") }
 
     DisposableEffect(editor) {
         onDispose { editor?.release() }
+    }
+
+    LaunchedEffect(jumpToLine, editor) {
+        val targetLine = jumpToLine
+        if (targetLine != null && editor != null) {
+            editor?.setSelection((targetLine - 1).coerceAtLeast(0), 0)
+            onJumpHandled()
+        }
     }
 
     Column(
@@ -1602,6 +1674,10 @@ private fun EditorSurface(
             .onPreviewKeyEvent { event ->
                 if (event.nativeKeyEvent.action != KeyEvent.ACTION_DOWN || !event.isCtrlPressed) {
                     return@onPreviewKeyEvent false
+                }
+                if (event.nativeKeyEvent.isShiftPressed && event.key == Key.P) {
+                    showCommandPalette = true
+                    return@onPreviewKeyEvent true
                 }
                 when (event.key) {
                     Key.S -> { onSave(); true }
@@ -1623,11 +1699,48 @@ private fun EditorSurface(
             TextButton(onClick = { editor?.undo() }, enabled = editor?.canUndo() == true) { Text("Undo") }
             TextButton(onClick = { editor?.redo() }, enabled = editor?.canRedo() == true) { Text("Redo") }
             TextButton(onClick = { showFindReplace = !showFindReplace }) { Text("Find / Replace") }
+            TextButton(onClick = { showCommandPalette = true }) { Text("Commands") }
             Text(
                 StudioFileLanguage.fromFileName(fileName).name.lowercase().replaceFirstChar(Char::uppercase),
                 modifier = Modifier.padding(horizontal = 10.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        if (showCommandPalette) {
+            AlertDialog(
+                onDismissRequest = { showCommandPalette = false },
+                title = { Text("Command Palette") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "Choose a workspace command",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = { showCommandPalette = false; onSave() }) {
+                            Text("Save file                         Ctrl+S")
+                        }
+                        TextButton(onClick = { showCommandPalette = false; onNewFile() }) {
+                            Text("New file                         Ctrl+N")
+                        }
+                        TextButton(onClick = { showCommandPalette = false; showFindReplace = true }) {
+                            Text("Find / Replace                 Ctrl+F")
+                        }
+                        TextButton(onClick = { showCommandPalette = false; editor?.undo() }) {
+                            Text("Undo                              Ctrl+Z")
+                        }
+                        TextButton(onClick = { showCommandPalette = false; editor?.redo() }) {
+                            Text("Redo                              Ctrl+Y")
+                        }
+                        TextButton(onClick = { showCommandPalette = false; onClose() }) {
+                            Text("Close current file          Ctrl+W")
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showCommandPalette = false }) { Text("Close") }
+                },
             )
         }
         if (showFindReplace) {
@@ -1845,6 +1958,9 @@ private fun BottomPanel(
     onSelect: (String) -> Unit,
     onHide: () -> Unit,
     onClearOutput: () -> Unit,
+    diagnostics: List<ProjectDiagnostic> = emptyList(),
+    onDiagnosticClick: (ProjectDiagnostic) -> Unit = {},
+    onApplyQuickFix: (ProjectDiagnostic) -> Unit = {},
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().height(height),
@@ -1893,7 +2009,59 @@ private fun BottomPanel(
                         }
                     }
                 }
-                "Problems" -> MessageState("No diagnostics provider is connected.")
+                "Problems" -> {
+                    if (diagnostics.isEmpty()) {
+                        MessageState("No problems found in the currently open files.")
+                    } else {
+                        Column(
+                            Modifier.fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                "${diagnostics.count { it.severity == ProjectDiagnostic.Severity.ERROR }} errors, " +
+                                    "${diagnostics.count { it.severity == ProjectDiagnostic.Severity.WARNING }} warnings, " +
+                                    "${diagnostics.count { it.severity == ProjectDiagnostic.Severity.INFO }} info",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                            diagnostics.forEach { finding ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TextButton(
+                                        onClick = { onDiagnosticClick(finding) },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Column(Modifier.fillMaxWidth()) {
+                                        Text(
+                                            "${finding.severity.name}  ${finding.file}:${finding.line}:${finding.column}",
+                                            color = when (finding.severity) {
+                                                ProjectDiagnostic.Severity.ERROR -> MaterialTheme.colorScheme.error
+                                                ProjectDiagnostic.Severity.WARNING -> MaterialTheme.colorScheme.tertiary
+                                                ProjectDiagnostic.Severity.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                        Text(
+                                            "${finding.message} · ${finding.code}",
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                    }
+                                    finding.quickFix?.let { fix ->
+                                        TextButton(onClick = { onApplyQuickFix(finding) }) {
+                                            Text("Fix")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 "Output" -> MessageState("No output provider is connected.")
                 else -> MessageState("A debug runtime is not configured.")
             }

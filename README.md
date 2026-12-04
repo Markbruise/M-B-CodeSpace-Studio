@@ -12,8 +12,10 @@ Android-first coding workstation foundation for Android 11 and later.
 - App-private Starter Project with editable, saveable local files and multi-file tabs
 - Native Sora editor with incremental highlighting, line numbers, completion, find/replace, undo/redo, and touch/IME editing
 - Real static HTML/CSS/JavaScript preview in Android WebView, with project-local assets and JavaScript console output
+- File-extension detection and editor syntax highlighting/completion for HTML, CSS, JavaScript, TypeScript, Python, Java, Kotlin, C, C++, and PHP
 - Nested file/folder creation, rename/move, confirmed recursive deletion, ZIP import/export through Android's document picker
 - Debounced auto-save with recovery copies for interrupted edits
+- Local static diagnostics in the Problems panel with severity counts and conservative quick fixes
 - HTML, CSS, JavaScript, TypeScript, JSON, Markdown, XML, and Kotlin file recognition
 - Persistent appearance, open tabs, active file, panel selection, and panel layout
 - Light, dark, and system appearance choices
@@ -41,6 +43,17 @@ risk. Larger files remain in the project archive but cannot be opened or saved
 in the editor. App project folders are excluded from Android cloud backup and
 device transfer; export a ZIP before uninstalling, resetting, or migrating a
 device.
+
+## Local diagnostics (Phase 2B.3)
+
+The Problems panel analyzes currently open editor buffers locally and reports
+selected markers for JavaScript/TypeScript debugger statements, TODO markers,
+trailing whitespace, and malformed JSON. Findings include severity, file,
+1-based line/column, and a stable rule code. Trailing-whitespace and debugger
+statement rules provide conservative line-level quick fixes.
+
+These checks are lightweight heuristics, not compiler output, type checking,
+a language server, or full language linting.
 
 ## Project creation and navigation
 
