@@ -38,6 +38,15 @@ increment. The broader validation commands remain:
 - Added unit tests for debounce/coalescing, edit refresh, coordinate conversion, and multiple findings in one file.
 - See [the Phase 2B.4 implementation notes](PHASE-2B.4.md).
 
+## Phase 2B.5 — Editor intelligence and diagnostics integration
+
+- Connects analyzed results to their immutable source snapshots and suppresses findings as soon as the corresponding open buffer diverges or closes.
+- Ignores stale analysis completions and keeps diagnostics scoped to the matching file in Sora.
+- Adds wrapping Previous/Next navigation across diagnostics in open documents, selected diagnostic details, and Problems entries that open the correct file and cursor position.
+- Applies only source-line-validated quick fixes through Sora's document edit API; debugger fixes are restricted to standalone statements.
+- Adds tests for stale analysis, multi-document isolation, severity decorations, navigation, quick-fix safety/application, snapshot synchronization, and Problems row data.
+- See [the Phase 2B.5 implementation notes](PHASE-2B.5.md).
+
 ## Next Phase 2B work
 
 1. Add a proper diagnostics abstraction and language-specific parsers rather than regex-only checks.

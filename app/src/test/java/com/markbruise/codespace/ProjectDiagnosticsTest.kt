@@ -19,6 +19,18 @@ class ProjectDiagnosticsTest {
         val finding = ProjectDiagnostics.analyze("main.py", "print('hi')  ")
             .single { it.code == "trailing-whitespace" }
         assertEquals("print('hi')", finding.quickFix?.replacement)
+        assertEquals("print('hi')  ", finding.quickFix?.expectedLine)
+    }
+
+    @Test
+    fun offersDebuggerFixOnlyForAnIsolatedStatement() {
+        val isolated = ProjectDiagnostics.analyze("main.js", "  debugger;  ")
+            .single { it.code == "debugger" }
+        val embedded = ProjectDiagnostics.analyze("main.js", "if (ready) debugger;")
+            .single { it.code == "debugger" }
+
+        assertEquals("  ", isolated.quickFix?.replacement)
+        assertEquals(null, embedded.quickFix)
     }
 
     @Test

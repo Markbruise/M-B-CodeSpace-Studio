@@ -111,12 +111,15 @@ fun WorkspaceScreen(
     val tabs = remember { mutableStateListOf<String>() }
     val contents = remember { mutableStateMapOf<String, String>() }
     val dirtyFiles = remember { mutableStateListOf<String>() }
-    var editorDiagnostics by remember { mutableStateOf<List<ProjectDiagnostic>>(emptyList()) }
+    var diagnosticResult by remember {
+        mutableStateOf(EditorDiagnosticResult(emptyMap(), emptyList()))
+    }
     var pendingDiagnosticNavigation by remember { mutableStateOf<ProjectDiagnostic?>(null) }
+    var pendingDiagnosticQuickFix by remember { mutableStateOf<ProjectDiagnostic?>(null) }
     var diagnosticsRefreshVersion by remember { mutableIntStateOf(0) }
 
     val diagnosticScheduler = remember(scope) {
-        EditorDiagnosticScheduler(scope) { editorDiagnostics = it }
+        EditorDiagnosticScheduler(scope) { diagnosticResult = it }
     }
     DisposableEffect(diagnosticScheduler) {
         onDispose { diagnosticScheduler.cancel() }
@@ -125,6 +128,7 @@ fun WorkspaceScreen(
     LaunchedEffect(diagnosticsSnapshot, diagnosticsRefreshVersion) {
         diagnosticScheduler.schedule(diagnosticsSnapshot)
     }
+    val editorDiagnostics = currentDiagnostics(diagnosticResult, contents.toMap())
     var activeFile by rememberSaveable { mutableStateOf(store.activeFile()) }
     var projectName by rememberSaveable { mutableStateOf(store.activeProject()) }
     var isDirty by rememberSaveable { mutableStateOf(false) }
@@ -725,7 +729,20 @@ fun WorkspaceScreen(
                                     jumpToDiagnostic = pendingDiagnosticNavigation
                                         ?.takeIf { it.file == activeFile },
                                     diagnostics = editorDiagnostics.filter { it.file == activeFile },
+                                    allDiagnostics = editorDiagnostics,
                                     onJumpHandled = { pendingDiagnosticNavigation = null },
+                                    onNavigateToDiagnostic = { finding ->
+                                        pendingDiagnosticNavigation = finding
+                                        if (finding.file != activeFile) openFile(finding.file)
+                                    },
+                                    pendingQuickFix = pendingDiagnosticQuickFix
+                                        ?.takeIf { it.file == activeFile },
+                                    onQuickFixHandled = { applied ->
+                                        pendingDiagnosticQuickFix = null
+                                        errorMessage = if (applied) null
+                                        else "This quick fix no longer matches the current line."
+                                    },
+                                    onRequestQuickFix = { pendingDiagnosticQuickFix = it },
                                 )
                             }
                         }
@@ -917,15 +934,10 @@ fun WorkspaceScreen(
                         }
                     },
                     onApplyQuickFix = { diagnostic ->
-                        val fix = diagnostic.quickFix ?: return@BottomPanel
-                        val current = contents[diagnostic.file] ?: return@BottomPanel
-                        val lines = current.split("\n").toMutableList()
-                        val index = diagnostic.line - 1
-                        if (index in lines.indices) {
-                            lines[index] = fix.replacement
-                            contents[diagnostic.file] = lines.joinToString("\n")
-                            if (diagnostic.file !in dirtyFiles) dirtyFiles.add(diagnostic.file)
-                            if (diagnostic.file == activeFile) isDirty = true
+                        pendingDiagnosticQuickFix = diagnostic
+                        if (diagnostic.file != activeFile) {
+                            pendingDiagnosticNavigation = diagnostic
+                            openFile(diagnostic.file)
                         }
                     },
                 )
@@ -962,15 +974,10 @@ fun WorkspaceScreen(
                         }
                     },
                     onApplyQuickFix = { diagnostic ->
-                        val fix = diagnostic.quickFix ?: return@BottomPanel
-                        val current = contents[diagnostic.file] ?: return@BottomPanel
-                        val lines = current.split("\n").toMutableList()
-                        val index = diagnostic.line - 1
-                        if (index in lines.indices) {
-                            lines[index] = fix.replacement
-                            contents[diagnostic.file] = lines.joinToString("\n")
-                            if (diagnostic.file !in dirtyFiles) dirtyFiles.add(diagnostic.file)
-                            if (diagnostic.file == activeFile) isDirty = true
+                        pendingDiagnosticQuickFix = diagnostic
+                        if (diagnostic.file != activeFile) {
+                            pendingDiagnosticNavigation = diagnostic
+                            openFile(diagnostic.file)
                         }
                     },
                 )
@@ -1660,7 +1667,12 @@ private fun EditorSurface(
     onClose: () -> Unit,
     jumpToDiagnostic: ProjectDiagnostic? = null,
     diagnostics: List<ProjectDiagnostic> = emptyList(),
+    allDiagnostics: List<ProjectDiagnostic> = diagnostics,
     onJumpHandled: () -> Unit = {},
+    onNavigateToDiagnostic: (ProjectDiagnostic) -> Unit = {},
+    pendingQuickFix: ProjectDiagnostic? = null,
+    onQuickFixHandled: (Boolean) -> Unit = {},
+    onRequestQuickFix: (ProjectDiagnostic) -> Unit = {},
 ) {
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val editorScheme = remember(darkTheme) { studioEditorColorScheme(darkTheme) }
@@ -1669,6 +1681,7 @@ private fun EditorSurface(
     var showCommandPalette by rememberSaveable { mutableStateOf(false) }
     var findText by rememberSaveable { mutableStateOf("") }
     var replaceText by rememberSaveable { mutableStateOf("") }
+    var selectedDiagnostic by remember { mutableStateOf<ProjectDiagnostic?>(null) }
     var lastDiagnosticSource by remember { mutableStateOf<String?>(null) }
     var lastRenderedDiagnostics by remember { mutableStateOf<List<ProjectDiagnostic>?>(null) }
     val decoratedDiagnosticLines = remember { mutableSetOf<Int>() }
@@ -1677,14 +1690,54 @@ private fun EditorSurface(
         onDispose { editor?.release() }
     }
 
+    fun selectDiagnostic(finding: ProjectDiagnostic) {
+        val current = editor ?: return
+        val line = (finding.line - 1).coerceIn(0, current.text.lineCount - 1)
+        val lineLength = current.text.getLineString(line).length
+        val column = (finding.column - 1).coerceIn(0, lineLength)
+        current.setSelection(line, column)
+        current.ensureSelectionVisible()
+        selectedDiagnostic = finding
+    }
+
+    fun navigateDiagnostic(direction: DiagnosticDirection) {
+        adjacentDiagnostic(allDiagnostics, selectedDiagnostic, direction)
+            ?.let(onNavigateToDiagnostic)
+    }
+
     LaunchedEffect(jumpToDiagnostic, editor) {
         val target = jumpToDiagnostic
-        if (target != null && editor != null) {
-            val position = target.toEditorPosition()
-            editor?.setSelection(position.line, position.column)
-            editor?.ensureSelectionVisible()
+        if (target != null && target.file == fileName && editor != null) {
+            selectDiagnostic(target)
             onJumpHandled()
         }
+    }
+
+    LaunchedEffect(pendingQuickFix, editor) {
+        val finding = pendingQuickFix
+        val current = editor
+        if (finding != null && finding.file == fileName && current != null) {
+            val lineIndex = finding.line - 1
+            if (lineIndex !in 0 until current.text.lineCount) {
+                onQuickFixHandled(false)
+                return@LaunchedEffect
+            }
+            val line = current.text.getLineString(lineIndex)
+            val replacement = applicableQuickFixReplacement(finding, line)
+            if (replacement != null) {
+                current.text.replace(lineIndex, 0, lineIndex, line.length, replacement)
+                current.setSelection(lineIndex, replacement.length)
+                current.ensureSelectionVisible()
+                selectedDiagnostic = finding
+                onQuickFixHandled(true)
+            } else {
+                onQuickFixHandled(false)
+            }
+        }
+    }
+
+    LaunchedEffect(diagnostics) {
+        if (selectedDiagnostic !in diagnostics) selectedDiagnostic = null
     }
 
     Column(
@@ -1718,6 +1771,14 @@ private fun EditorSurface(
             TextButton(onClick = onSave) { Text("Save file") }
             TextButton(onClick = { editor?.undo() }, enabled = editor?.canUndo() == true) { Text("Undo") }
             TextButton(onClick = { editor?.redo() }, enabled = editor?.canRedo() == true) { Text("Redo") }
+            TextButton(
+                onClick = { navigateDiagnostic(DiagnosticDirection.PREVIOUS) },
+                enabled = diagnostics.isNotEmpty(),
+            ) { Text("Previous problem") }
+            TextButton(
+                onClick = { navigateDiagnostic(DiagnosticDirection.NEXT) },
+                enabled = diagnostics.isNotEmpty(),
+            ) { Text("Next problem") }
             TextButton(onClick = { showFindReplace = !showFindReplace }) { Text("Find / Replace") }
             TextButton(onClick = { showCommandPalette = true }) { Text("Commands") }
             Text(
@@ -1726,6 +1787,29 @@ private fun EditorSurface(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelSmall,
             )
+        }
+        selectedDiagnostic?.takeIf { it in diagnostics }?.let { finding ->
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    "${finding.severity.name}  ${finding.problemLocation()}",
+                    color = when (finding.severity) {
+                        ProjectDiagnostic.Severity.ERROR -> MaterialTheme.colorScheme.error
+                        ProjectDiagnostic.Severity.WARNING -> MaterialTheme.colorScheme.tertiary
+                        ProjectDiagnostic.Severity.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Text(finding.message, style = MaterialTheme.typography.bodySmall)
+                finding.quickFix?.let { fix ->
+                    TextButton(onClick = { onRequestQuickFix(finding) }) {
+                        Text(fix.title)
+                    }
+                }
+            }
         }
         if (showCommandPalette) {
             AlertDialog(
@@ -1845,7 +1929,13 @@ private fun EditorSurface(
                 if (current.colorScheme !== editorScheme) current.setColorScheme(editorScheme)
                 if (current.text.toString() != value) current.setText(value)
                 if (lastDiagnosticSource != value || lastRenderedDiagnostics != diagnostics) {
-                    applyEditorDiagnostics(current, diagnostics, decoratedDiagnosticLines, darkTheme)
+                    applyEditorDiagnostics(
+                        current,
+                        fileName,
+                        diagnostics,
+                        decoratedDiagnosticLines,
+                        darkTheme,
+                    )
                     lastDiagnosticSource = value
                     lastRenderedDiagnostics = diagnostics
                 }
@@ -1857,33 +1947,39 @@ private fun EditorSurface(
 
 private fun applyEditorDiagnostics(
     editor: CodeEditor,
+    activeFile: String,
     diagnostics: List<ProjectDiagnostic>,
     decoratedLines: MutableSet<Int>,
     darkTheme: Boolean,
 ) {
     val content = editor.text
-    val regions = diagnostics.mapNotNull { finding ->
-        val line = (finding.line - 1).coerceIn(0, content.lineCount - 1)
+    val decorations = editorDiagnosticDecorations(activeFile, content.toString(), diagnostics)
+    val regions = decorations.mapNotNull { decoration ->
+        val line = decoration.lineIndex
         val lineText = content.getLineString(line)
-        val column = (finding.column - 1).coerceIn(0, lineText.length)
+        val column = decoration.columnIndex.coerceIn(0, lineText.length)
         val start = content.getCharIndex(line, column)
         val end = (start + 1).coerceAtMost(content.length)
         if (end <= start) return@mapNotNull null
-        val severity = when (finding.severity) {
+        val severity = when (decoration.severity) {
             ProjectDiagnostic.Severity.ERROR -> DiagnosticRegion.SEVERITY_ERROR
             ProjectDiagnostic.Severity.WARNING -> DiagnosticRegion.SEVERITY_WARNING
             ProjectDiagnostic.Severity.INFO -> DiagnosticRegion.SEVERITY_TYPO
         }
         DiagnosticRegion(start, end, severity).apply {
-            detail = DiagnosticDetail(finding.message, finding.message, emptyList(), finding.code)
+            detail = DiagnosticDetail(
+                decoration.message,
+                decoration.message,
+                emptyList(),
+                decoration.code,
+            )
         }
     }
     editor.setDiagnostics(DiagnosticsContainer().apply { addDiagnostics(regions) })
 
     val styles: Styles = editor.styles ?: return
-    val lineSeverities = diagnostics
-        .filter { it.line in 1..content.lineCount }
-        .groupBy { it.line - 1 }
+    val lineSeverities = decorations
+        .groupBy { it.lineIndex }
         .mapValues { (_, findings) ->
             findings.maxBy { finding ->
                 when (finding.severity) {
@@ -2120,6 +2216,7 @@ private fun BottomPanel(
                                 modifier = Modifier.padding(bottom = 4.dp),
                             )
                             diagnostics.forEach { finding ->
+                                val item = finding.toProblemDiagnosticItem()
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -2130,8 +2227,8 @@ private fun BottomPanel(
                                     ) {
                                         Column(Modifier.fillMaxWidth()) {
                                         Text(
-                                            "${finding.severity.name}  ${finding.file}:${finding.line}:${finding.column}",
-                                            color = when (finding.severity) {
+                                            "${item.severity.name}  ${item.location}",
+                                            color = when (item.severity) {
                                                 ProjectDiagnostic.Severity.ERROR -> MaterialTheme.colorScheme.error
                                                 ProjectDiagnostic.Severity.WARNING -> MaterialTheme.colorScheme.tertiary
                                                 ProjectDiagnostic.Severity.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -2139,7 +2236,7 @@ private fun BottomPanel(
                                             style = MaterialTheme.typography.labelSmall,
                                         )
                                         Text(
-                                            "${finding.message} · ${finding.code}",
+                                            "${item.message} · ${finding.code}",
                                             color = MaterialTheme.colorScheme.onSurface,
                                             style = MaterialTheme.typography.bodySmall,
                                         )

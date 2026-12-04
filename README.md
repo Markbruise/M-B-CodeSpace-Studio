@@ -44,22 +44,29 @@ in the editor. App project folders are excluded from Android cloud backup and
 device transfer; export a ZIP before uninstalling, resetting, or migrating a
 device.
 
-## Local diagnostics (Phase 2B.4)
+## Local diagnostics (Phase 2B.5)
 
 The Problems panel analyzes currently open editor buffers locally and reports
 selected markers for JavaScript/TypeScript debugger statements, TODO markers,
 trailing whitespace, and malformed JSON. Findings include severity, file,
 1-based line/column, and a stable rule code. Trailing-whitespace and debugger
-statement rules provide conservative line-level quick fixes.
+statement rules provide conservative line-level quick fixes; the debugger fix
+is offered only for a standalone statement.
 
 Edits are analyzed after a 350 ms quiet period on a background dispatcher.
-Saving or reopening a file also schedules a fresh analysis. The active editor
-shows severity-colored diagnostic underlines, gutter markers, and subtle
-line highlighting. Selecting a Problems entry navigates to its exact 1-based
-line and column; findings from other open files remain available in Problems.
+Outdated analyses are cancelled or ignored, and findings are displayed only
+when their analyzed file snapshot still matches the open buffer. Saving or
+reopening a file also schedules a fresh analysis. The active editor shows
+severity-colored diagnostic underlines, gutter/line highlighting, and the
+selected finding's details. Previous/Next Problem navigation wraps through
+diagnostics in open files; selecting a Problems entry opens its file and moves
+the cursor to the reported 1-based line and column. Quick fixes validate the
+original source line and apply through Sora's editor text model so normal
+undo/redo remains available.
 
 These checks are lightweight heuristics, not compiler output, type checking,
-a language server, or full language linting.
+a language server, or full language linting. See the
+[Phase 2B.5 implementation notes](docs/phase-2b/PHASE-2B.5.md).
 
 ## Project creation and navigation
 

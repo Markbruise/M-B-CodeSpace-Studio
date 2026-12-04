@@ -13,7 +13,11 @@ data class ProjectDiagnostic(
     enum class Severity { ERROR, WARNING, INFO }
 }
 
-data class QuickFix(val title: String, val replacement: String)
+data class QuickFix(
+    val title: String,
+    val replacement: String,
+    val expectedLine: String,
+)
 
 object ProjectDiagnostics {
     private val supported = setOf("kt", "kts", "java", "js", "jsx", "ts", "tsx", "py", "json")
@@ -32,6 +36,7 @@ object ProjectDiagnostics {
                 Regex("\\bdebugger\\s*;?").containsMatchIn(raw) &&
                 extension in setOf("js", "jsx", "ts", "tsx")
             ) {
+                val isolatedDebugger = Regex("^(\\s*)debugger\\s*;?(\\s*)$").matchEntire(raw)
                 result += ProjectDiagnostic(
                     file,
                     lineNo,
@@ -39,7 +44,13 @@ object ProjectDiagnostics {
                     ProjectDiagnostic.Severity.WARNING,
                     "Debugger statement left in source.",
                     "debugger",
-                    QuickFix("Remove debugger statement", raw.replace(Regex("\\s*debugger\\s*;?\\s*"), "")),
+                    isolatedDebugger?.let { match ->
+                        QuickFix(
+                            "Remove debugger statement",
+                            match.groupValues[1],
+                            raw,
+                        )
+                    },
                 )
             }
             if (Regex("\\bTODO\\b").containsMatchIn(raw)) {
@@ -60,7 +71,7 @@ object ProjectDiagnostics {
                     ProjectDiagnostic.Severity.WARNING,
                     "Trailing whitespace.",
                     "trailing-whitespace",
-                    QuickFix("Remove trailing whitespace", raw.trimEnd()),
+                    QuickFix("Remove trailing whitespace", raw.trimEnd(), raw),
                 )
             }
             if (
