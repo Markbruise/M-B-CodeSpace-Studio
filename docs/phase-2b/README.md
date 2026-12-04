@@ -24,7 +24,6 @@ The Gradle unit-test task was attempted, but the environment could not resolve `
 3. Design a constrained, user-consented runtime only after process isolation, resource limits, lifecycle handling, and device testing are established.
 4. Add a reproducible Android SDK build pipeline before advertising Android build/deploy support.
 
-
 ## Phase 2B.2 — Editor diagnostics integration
 
 - Added debounced diagnostics for the current open editor buffers, including unsaved edits.
