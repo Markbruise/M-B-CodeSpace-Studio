@@ -102,6 +102,7 @@ fun WorkspaceScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var projectName by rememberSaveable { mutableStateOf(store.activeProject()) }
     val storageMutex = remember { Mutex() }
     val files = remember { mutableStateListOf<String>() }
     val directories = remember { mutableStateListOf<String>() }
@@ -111,11 +112,25 @@ fun WorkspaceScreen(
     val tabs = remember { mutableStateListOf<String>() }
     val contents = remember { mutableStateMapOf<String, String>() }
     val dirtyFiles = remember { mutableStateListOf<String>() }
+    var projectTextSnapshot by remember {
+        mutableStateOf(ProjectTextSnapshot(emptyMap(), truncated = false))
+    }
+    var projectSymbols by remember { mutableStateOf(ProjectSymbolIndex.build(emptyMap())) }
+    val projectSymbolsRef = remember { ProjectSymbolIndexRef() }
+    var projectFilesLoading by remember { mutableStateOf(true) }
+    var symbolIndexLoading by remember { mutableStateOf(true) }
+    var symbolIndexTruncated by remember { mutableStateOf(false) }
+    var symbolIndexError by remember { mutableStateOf<String?>(null) }
+    var referenceResults by remember { mutableStateOf<List<SymbolReference>>(emptyList()) }
+    var referencesTruncated by remember { mutableStateOf(false) }
+    var referenceSymbol by remember { mutableStateOf<String?>(null) }
+    var referencesLoading by remember { mutableStateOf(false) }
     var diagnosticResult by remember {
         mutableStateOf(EditorDiagnosticResult(emptyMap(), emptyList()))
     }
     var pendingDiagnosticNavigation by remember { mutableStateOf<ProjectDiagnostic?>(null) }
     var pendingDiagnosticQuickFix by remember { mutableStateOf<ProjectDiagnostic?>(null) }
+    var pendingSymbolNavigation by remember { mutableStateOf<SymbolReference?>(null) }
     var diagnosticsRefreshVersion by remember { mutableIntStateOf(0) }
 
     val diagnosticScheduler = remember(scope) {
@@ -124,13 +139,60 @@ fun WorkspaceScreen(
     DisposableEffect(diagnosticScheduler) {
         onDispose { diagnosticScheduler.cancel() }
     }
+    val symbolIndexScheduler = remember(scope) {
+        SymbolIndexScheduler(scope) { index ->
+            projectSymbols = index
+            projectSymbolsRef.value = index
+            symbolIndexTruncated = symbolIndexTruncated || index.truncated
+            symbolIndexLoading = false
+        }
+    }
+    DisposableEffect(symbolIndexScheduler) {
+        onDispose { symbolIndexScheduler.cancel() }
+    }
+    LaunchedEffect(projectName, files.toList()) {
+        projectFilesLoading = true
+        symbolIndexLoading = true
+        symbolIndexError = null
+        symbolIndexTruncated = false
+        projectTextSnapshot = ProjectTextSnapshot(emptyMap(), truncated = false)
+        projectSymbols = ProjectSymbolIndex.build(emptyMap())
+        projectSymbolsRef.value = projectSymbols
+        try {
+            projectTextSnapshot = withContext(Dispatchers.IO) { store.readProjectTextSnapshot() }
+            projectFilesLoading = false
+        } catch (error: IOException) {
+            symbolIndexError = error.message ?: "Could not read project files for symbol indexing."
+            projectFilesLoading = false
+            symbolIndexLoading = false
+        }
+    }
+    val openBuffersSnapshot = contents.toMap()
+    LaunchedEffect(projectName, projectTextSnapshot, openBuffersSnapshot, projectFilesLoading) {
+        if (projectFilesLoading) return@LaunchedEffect
+        symbolIndexLoading = true
+        val boundedSources = withContext(Dispatchers.Default) {
+            boundProjectSources(projectTextSnapshot.sources, openBuffersSnapshot)
+        }
+        symbolIndexTruncated = projectTextSnapshot.truncated || boundedSources.truncated
+        symbolIndexScheduler.schedule(boundedSources.sources)
+    }
+    LaunchedEffect(referenceSymbol, projectSymbols) {
+        val symbol = referenceSymbol ?: return@LaunchedEffect
+        referencesLoading = true
+        val found = withContext(Dispatchers.Default) {
+            LocalLanguageIntelligenceProvider.references(symbol, projectSymbols)
+        }
+        referenceResults = found.results
+        referencesTruncated = found.truncated
+        referencesLoading = false
+    }
     val diagnosticsSnapshot = contents.toMap()
     LaunchedEffect(diagnosticsSnapshot, diagnosticsRefreshVersion) {
         diagnosticScheduler.schedule(diagnosticsSnapshot)
     }
     val editorDiagnostics = currentDiagnostics(diagnosticResult, contents.toMap())
     var activeFile by rememberSaveable { mutableStateOf(store.activeFile()) }
-    var projectName by rememberSaveable { mutableStateOf(store.activeProject()) }
     var isDirty by rememberSaveable { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -250,6 +312,50 @@ fun WorkspaceScreen(
         }
     }
 
+    fun updateIndexedDiskSource(name: String, source: String) {
+        if (name !in projectTextSnapshot.sources) return
+        if (source.length > MAX_PROJECT_INTELLIGENCE_FILE_BYTES) {
+            projectTextSnapshot = projectTextSnapshot.copy(
+                sources = projectTextSnapshot.sources - name,
+                truncated = true,
+            )
+        } else {
+            projectTextSnapshot = projectTextSnapshot.copy(
+                sources = projectTextSnapshot.sources + (name to source),
+            )
+        }
+    }
+
+    fun navigateToSymbol(path: String, line: Int, column: Int, symbol: String) {
+        pendingSymbolNavigation = SymbolReference(symbol, path, line, column, "")
+        openFile(path)
+    }
+
+    fun goToDefinition(symbol: String) {
+        if (symbolIndexError != null) {
+            errorMessage = symbolIndexError
+            return
+        }
+        val definition = definitionTarget(symbol, projectSymbols)
+        if (definition == null) {
+            errorMessage = "No definition found for \"$symbol\" in indexed project files."
+        } else {
+            errorMessage = null
+            navigateToSymbol(definition.file, definition.line, definition.column, symbol)
+        }
+    }
+
+    fun findReferences(symbol: String) {
+        referenceSymbol = symbol
+        referenceResults = emptyList()
+        referencesTruncated = false
+        referencesLoading = true
+        bottomView = "References"
+        bottomExpanded = true
+        store.saveSelection("bottom_view", bottomView)
+        store.savePanel("bottom_expanded", true)
+    }
+
     fun applyAiResponse(contentsForFile: String) {
         val name = activeFile ?: return
         contents[name] = contentsForFile
@@ -338,6 +444,7 @@ fun WorkspaceScreen(
                     }
                 }
                 pendingContents.forEach { (name, value) ->
+                    updateIndexedDiskSource(name, value)
                     if (contents[name] == value) dirtyFiles.remove(name)
                 }
                 isDirty = activeFile?.let { it in dirtyFiles } == true
@@ -362,6 +469,7 @@ fun WorkspaceScreen(
                         store.clearRecovery(name)
                     }
                 }
+                updateIndexedDiskSource(name, value)
                 if (contents[name] == value) {
                     dirtyFiles.remove(name)
                 }
@@ -557,6 +665,7 @@ fun WorkspaceScreen(
                             store.clearRecovery(name)
                         }
                     }
+                    updateIndexedDiskSource(name, value)
                     if (contents[name] == value) dirtyFiles.remove(name)
                 } catch (error: IOException) {
                     errorMessage = error.message ?: "Could not auto-save $name."
@@ -730,6 +839,7 @@ fun WorkspaceScreen(
                                         ?.takeIf { it.file == activeFile },
                                     diagnostics = editorDiagnostics.filter { it.file == activeFile },
                                     allDiagnostics = editorDiagnostics,
+                                    symbolIndexRef = projectSymbolsRef,
                                     onJumpHandled = { pendingDiagnosticNavigation = null },
                                     onNavigateToDiagnostic = { finding ->
                                         pendingDiagnosticNavigation = finding
@@ -743,6 +853,14 @@ fun WorkspaceScreen(
                                         else "This quick fix no longer matches the current line."
                                     },
                                     onRequestQuickFix = { pendingDiagnosticQuickFix = it },
+                                    onGoToDefinition = ::goToDefinition,
+                                    onFindReferences = ::findReferences,
+                                    isSymbolIndexLoading = symbolIndexLoading,
+                                    pendingSymbolNavigation = pendingSymbolNavigation
+                                        ?.takeIf { it.file == activeFile },
+                                    onSymbolNavigationHandled = {
+                                        pendingSymbolNavigation = null
+                                    },
                                 )
                             }
                         }
@@ -940,6 +1058,16 @@ fun WorkspaceScreen(
                             openFile(diagnostic.file)
                         }
                     },
+                    references = referenceResults,
+                    referenceSymbol = referenceSymbol,
+                    referencesLoading = referencesLoading,
+                    referencesTruncated = referencesTruncated,
+                    symbolIndexLoading = symbolIndexLoading,
+                    symbolIndexError = symbolIndexError,
+                    symbolIndexTruncated = symbolIndexTruncated,
+                    onReferenceClick = { reference ->
+                        navigateToSymbol(reference.file, reference.line, reference.column, reference.name)
+                    },
                 )
             }
         }
@@ -979,6 +1107,16 @@ fun WorkspaceScreen(
                             pendingDiagnosticNavigation = diagnostic
                             openFile(diagnostic.file)
                         }
+                    },
+                    references = referenceResults,
+                    referenceSymbol = referenceSymbol,
+                    referencesLoading = referencesLoading,
+                    referencesTruncated = referencesTruncated,
+                    symbolIndexLoading = symbolIndexLoading,
+                    symbolIndexError = symbolIndexError,
+                    symbolIndexTruncated = symbolIndexTruncated,
+                    onReferenceClick = { reference ->
+                        navigateToSymbol(reference.file, reference.line, reference.column, reference.name)
                     },
                 )
             }
@@ -1668,11 +1806,17 @@ private fun EditorSurface(
     jumpToDiagnostic: ProjectDiagnostic? = null,
     diagnostics: List<ProjectDiagnostic> = emptyList(),
     allDiagnostics: List<ProjectDiagnostic> = diagnostics,
+    symbolIndexRef: ProjectSymbolIndexRef = ProjectSymbolIndexRef(),
+    isSymbolIndexLoading: Boolean = false,
     onJumpHandled: () -> Unit = {},
     onNavigateToDiagnostic: (ProjectDiagnostic) -> Unit = {},
     pendingQuickFix: ProjectDiagnostic? = null,
     onQuickFixHandled: (Boolean) -> Unit = {},
     onRequestQuickFix: (ProjectDiagnostic) -> Unit = {},
+    onGoToDefinition: (String) -> Unit = {},
+    onFindReferences: (String) -> Unit = {},
+    pendingSymbolNavigation: SymbolReference? = null,
+    onSymbolNavigationHandled: () -> Unit = {},
 ) {
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val editorScheme = remember(darkTheme) { studioEditorColorScheme(darkTheme) }
@@ -1705,6 +1849,12 @@ private fun EditorSurface(
             ?.let(onNavigateToDiagnostic)
     }
 
+    fun cursorSymbol(): String? {
+        val current = editor ?: return null
+        val cursor = current.cursor
+        return identifierAt(current.text.toString(), cursor.leftLine, cursor.leftColumn)
+    }
+
     LaunchedEffect(jumpToDiagnostic, editor) {
         val target = jumpToDiagnostic
         if (target != null && target.file == fileName && editor != null) {
@@ -1733,6 +1883,18 @@ private fun EditorSurface(
             } else {
                 onQuickFixHandled(false)
             }
+        }
+    }
+
+    LaunchedEffect(pendingSymbolNavigation, editor) {
+        val target = pendingSymbolNavigation
+        val current = editor
+        if (target != null && target.file == fileName && current != null) {
+            val line = (target.line - 1).coerceIn(0, current.text.lineCount - 1)
+            val column = (target.column - 1).coerceIn(0, current.text.getLineString(line).length)
+            current.setSelection(line, column)
+            current.ensureSelectionVisible()
+            onSymbolNavigationHandled()
         }
     }
 
@@ -1779,6 +1941,17 @@ private fun EditorSurface(
                 onClick = { navigateDiagnostic(DiagnosticDirection.NEXT) },
                 enabled = diagnostics.isNotEmpty(),
             ) { Text("Next problem") }
+            TextButton(
+                onClick = { cursorSymbol()?.let(onGoToDefinition) },
+                enabled = !isSymbolIndexLoading,
+            ) { Text("Definition") }
+            TextButton(
+                onClick = { cursorSymbol()?.let(onFindReferences) },
+                enabled = !isSymbolIndexLoading,
+            ) { Text("References") }
+            TextButton(onClick = { editor?.hideAutoCompleteWindow() }) {
+                Text("Dismiss suggestions")
+            }
             TextButton(onClick = { showFindReplace = !showFindReplace }) { Text("Find / Replace") }
             TextButton(onClick = { showCommandPalette = true }) { Text("Commands") }
             Text(
@@ -1899,7 +2072,18 @@ private fun EditorSurface(
                     setTextSize(13f)
                     setLineNumberEnabled(true)
                     setDiagnosticIndicatorStyle(DiagnosticIndicatorStyle.WAVY_LINE)
-                    setEditorLanguage(StudioCodeLanguage(StudioFileLanguage.fromFileName(fileName)))
+                    setEditorLanguage(
+                        StudioCodeLanguage(
+                            StudioFileLanguage.fromFileName(fileName),
+                            fileName,
+                            symbolIndex = symbolIndexRef,
+                        ),
+                    )
+                    getComponent(io.github.rosemoe.sora.widget.component.EditorAutoCompletion::class.java)
+                        .apply {
+                            setEnabled(true)
+                            setMaxHeight((160 * resources.displayMetrics.density).toInt())
+                        }
                     setOnKeyListener { _, keyCode, keyEvent ->
                         if (keyEvent.action != KeyEvent.ACTION_DOWN || !keyEvent.isCtrlPressed) {
                             false
@@ -2150,6 +2334,14 @@ private fun BottomPanel(
     diagnostics: List<ProjectDiagnostic> = emptyList(),
     onDiagnosticClick: (ProjectDiagnostic) -> Unit = {},
     onApplyQuickFix: (ProjectDiagnostic) -> Unit = {},
+    references: List<SymbolReference> = emptyList(),
+    referenceSymbol: String? = null,
+    referencesLoading: Boolean = false,
+    referencesTruncated: Boolean = false,
+    symbolIndexLoading: Boolean = false,
+    symbolIndexError: String? = null,
+    symbolIndexTruncated: Boolean = false,
+    onReferenceClick: (SymbolReference) -> Unit = {},
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().height(height),
@@ -2160,7 +2352,7 @@ private fun BottomPanel(
                 modifier = Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                listOf("Terminal", "Problems", "Output", "Debug Console").forEach { label ->
+                listOf("Terminal", "Problems", "References", "Output", "Debug Console").forEach { label ->
                     TextButton(onClick = { onSelect(label) }) {
                         Text(label, fontWeight = if (selected == label) FontWeight.Bold else FontWeight.Normal)
                     }
@@ -2249,6 +2441,59 @@ private fun BottomPanel(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+                "References" -> {
+                    Column(
+                        Modifier.fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            referenceSymbol?.let { "References for $it" } ?: "Choose a symbol in the editor.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        when {
+                            symbolIndexError != null -> MessageState(symbolIndexError)
+                            symbolIndexLoading || referencesLoading -> MessageState("Indexing project symbols…")
+                            referenceSymbol == null -> MessageState("Use Find References in the editor toolbar.")
+                            references.isEmpty() -> MessageState("No references found for $referenceSymbol.")
+                            else -> references.forEach { reference ->
+                                TextButton(
+                                    onClick = { onReferenceClick(reference) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Text(
+                                            "${reference.file}:${reference.line}:${reference.column}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                        Text(
+                                            reference.preview,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (symbolIndexTruncated) {
+                            Text(
+                                "Index is partial: project indexing limits were reached.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                        if (referencesTruncated) {
+                            Text(
+                                "Showing the first 500 matches.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
                         }
                     }
                 }

@@ -20,7 +20,8 @@ internal fun ProjectDiagnostic.toEditorPosition(): EditorPosition =
 internal class EditorDiagnosticScheduler(
     private val scope: CoroutineScope,
     private val debounceMillis: Long = 350,
-    private val analyze: (Map<String, String>) -> List<ProjectDiagnostic> = ProjectDiagnostics::analyzeAll,
+    private val analyze: (Map<String, String>) -> List<ProjectDiagnostic> =
+        LocalLanguageIntelligenceProvider::diagnostics,
     private val onDiagnostics: (EditorDiagnosticResult) -> Unit,
 ) {
     private var pendingAnalysis: Job? = null

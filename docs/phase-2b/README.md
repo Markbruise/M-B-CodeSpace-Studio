@@ -47,6 +47,14 @@ increment. The broader validation commands remain:
 - Adds tests for stale analysis, multi-document isolation, severity decorations, navigation, quick-fix safety/application, snapshot synchronization, and Problems row data.
 - See [the Phase 2B.5 implementation notes](PHASE-2B.5.md).
 
+## Phase 2B.6 — Language intelligence
+
+- Extends Sora's existing native completion popup with debounced language-keyword and project-symbol candidates; retains the editor's popup keyboard selection and accept behavior.
+- Builds an asynchronous, debounced, bounded project symbol index and updates it with live open-buffer contents.
+- Adds cursor-based definition navigation and a References panel with file/line results and navigation.
+- Adds a `LanguageIntelligenceProvider` interface and an LSP client contract only; no language server or JSON-RPC transport is enabled.
+- See [the Phase 2B.6 implementation notes](PHASE-2B.6.md).
+
 ## Next Phase 2B work
 
 1. Add a proper diagnostics abstraction and language-specific parsers rather than regex-only checks.

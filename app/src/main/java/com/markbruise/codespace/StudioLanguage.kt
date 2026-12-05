@@ -6,6 +6,7 @@ import io.github.rosemoe.sora.lang.analysis.AsyncIncrementalAnalyzeManager
 import io.github.rosemoe.sora.lang.analysis.AnalyzeManager
 import io.github.rosemoe.sora.lang.analysis.IncrementalAnalyzeManager.LineTokenizeResult
 import io.github.rosemoe.sora.lang.completion.CompletionPublisher
+import io.github.rosemoe.sora.lang.completion.CompletionCancelledException
 import io.github.rosemoe.sora.lang.completion.SimpleCompletionItem
 import io.github.rosemoe.sora.lang.styling.CodeBlock
 import io.github.rosemoe.sora.lang.styling.Span
@@ -58,8 +59,16 @@ enum class StudioFileLanguage(
     }
 }
 
-class StudioCodeLanguage(private val fileLanguage: StudioFileLanguage) : EmptyLanguage() {
+internal class StudioCodeLanguage(
+    private val fileLanguage: StudioFileLanguage,
+    private val fileName: String = "",
+    private val provider: LanguageIntelligenceProvider = LocalLanguageIntelligenceProvider,
+    private val symbolIndex: ProjectSymbolIndexRef = ProjectSymbolIndexRef(),
+) : EmptyLanguage() {
     private val analyzer = StudioAnalyzeManager(fileLanguage)
+    private val completionRequests = CompletionRequestGate()
+    @Volatile
+    private var destroyed = false
 
     override fun getAnalyzeManager(): AnalyzeManager = analyzer
 
@@ -69,19 +78,38 @@ class StudioCodeLanguage(private val fileLanguage: StudioFileLanguage) : EmptyLa
         publisher: CompletionPublisher,
         extraArguments: Bundle,
     ) {
+        val request = completionRequests.begin()
+        try {
+            Thread.sleep(COMPLETION_DEBOUNCE_MILLIS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw CompletionCancelledException()
+        }
+        if (!completionRequests.isCurrent(request) || destroyed) {
+            throw CompletionCancelledException()
+        }
+
         val line = content.getLine(position.line)
-        val prefix = line.take(position.column.coerceAtMost(line.length))
-            .takeLastWhile { it.isLetterOrDigit() || it == '_' }
-        if (prefix.isEmpty()) return
-        fileLanguage.keywords.asSequence()
-            .filter { it.startsWith(prefix, ignoreCase = true) }
-            .take(MAX_COMPLETIONS)
-            .forEach { keyword ->
-                publisher.addItem(SimpleCompletionItem(prefix.length, keyword))
-            }
+        val prefixLength = completionPrefixLength(line, position.column)
+        val requestContext = CompletionRequest(
+            file = fileName,
+            language = fileLanguage,
+            currentLine = line,
+            line = position.line,
+            column = position.column,
+            symbolIndex = symbolIndex.value,
+        )
+        provider.completions(requestContext).forEach { candidate ->
+            publisher.addItem(
+                SimpleCompletionItem(prefixLength, candidate.insertText)
+                    .label(candidate.label)
+                    .desc(candidate.detail),
+            )
+        }
     }
 
     override fun destroy() {
+        destroyed = true
         analyzer.destroy()
     }
 
@@ -212,6 +240,6 @@ class StudioCodeLanguage(private val fileLanguage: StudioFileLanguage) : EmptyLa
     private data class CommentState(val inBlockComment: Boolean = false)
 
     private companion object {
-        const val MAX_COMPLETIONS = 32
+        const val COMPLETION_DEBOUNCE_MILLIS = 90L
     }
 }

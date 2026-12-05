@@ -68,6 +68,31 @@ These checks are lightweight heuristics, not compiler output, type checking,
 a language server, or full language linting. See the
 [Phase 2B.5 implementation notes](docs/phase-2b/PHASE-2B.5.md).
 
+## Language intelligence (Phase 2B.6)
+
+The Sora completion popup now combines language keywords with matching symbols
+from the project index. Suggestions are context-filtered for imports and
+member access, limited to 64 candidates, and delayed briefly so superseded
+requests are ignored. Sora supplies popup selection, keyboard navigation,
+acceptance, and dismissal. The editor toolbar provides Go to Definition and
+Find References actions for the identifier at the caret. References appear in
+the dedicated bottom-panel tab and navigate to their file and line.
+
+The project symbol index updates asynchronously for open-buffer edits and is
+bounded to 200 files, 512 KiB per indexed file, and 8 MiB total source. The
+index is capped at 20,000 declarations; reference search returns at most 500
+matches. It recognizes common class, function, variable, and import declarations in
+Kotlin, Java, JavaScript/TypeScript, Python, C/C++, and PHP. Definition and
+reference matching is syntactic/textual, not a full parser or semantic resolver;
+reference results may include comments and string literals. Existing diagnostic
+rules run behind the new language-provider interface; no new compiler or
+language-server diagnostics are claimed.
+
+An LSP client interface is defined as an integration seam only. There is no
+JSON-RPC transport, language-server process, server download, or LSP-backed
+completion, navigation, or diagnostics in this release. See the
+[Phase 2B.6 implementation notes](docs/phase-2b/PHASE-2B.6.md).
+
 ## Project creation and navigation
 
 The New Project wizard creates real app-private project trees for Empty,
