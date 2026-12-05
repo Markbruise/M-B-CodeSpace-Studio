@@ -115,6 +115,81 @@ class LanguageIntelligenceTest {
     }
 
     @Test
+    fun prefersCurrentFileDefinitionsAndReturnsNearbyDocumentation() {
+        val index = ProjectSymbolIndex.build(
+            mapOf(
+                "a.kt" to "/** Shared declaration docs. */\nfun render() = Unit",
+                "b.kt" to "// Local render docs\nfun render() = Unit",
+            ),
+        )
+
+        assertEquals("b.kt", definitionTarget("render", index, currentFile = "b.kt")?.file)
+        assertEquals(
+            SymbolDocumentation(
+                name = "render",
+                signature = "fun render() = Unit",
+                file = "b.kt",
+                line = 2,
+                description = "Local render docs",
+            ),
+            symbolDocumentation("render", index, currentFile = "b.kt"),
+        )
+    }
+
+    @Test
+    fun renamesWholeIdentifierMatchesAndRejectsInvalidOrConflictingNames() {
+        val index = ProjectSymbolIndex.build(
+            mapOf(
+                "main.kt" to "fun render() = Unit\nrender()\nrenderer()",
+                "view.kt" to "// render is referenced here\nrender()",
+            ),
+        )
+
+        val renamed = renameSymbolSources("render", "draw", index)
+        assertEquals(4, renamed.occurrences)
+        assertEquals(
+            "fun draw() = Unit\ndraw()\nrenderer()",
+            renamed.sources["main.kt"],
+        )
+        assertEquals(
+            "// draw is referenced here\ndraw()",
+            renamed.sources["view.kt"],
+        )
+        assertTrue(renameSymbolSources("render", "bad name", index).error != null)
+        assertTrue(renameSymbolSources("render", "draw", index.copy(truncated = true)).error != null)
+
+        val conflictIndex = ProjectSymbolIndex.build(
+            mapOf("main.kt" to "fun render() = Unit\nfun draw() = Unit"),
+        )
+        assertTrue(renameSymbolSources("render", "draw", conflictIndex).error != null)
+    }
+
+    @Test
+    fun indexesArrowFunctionsAndCompletesLanguageBuiltins() {
+        val index = ProjectSymbolIndex.build(
+            mapOf(
+                "app.js" to "const calculate = (value) => value + 1;",
+                "Main.java" to "public class Main {\n    public static void launch() {}\n}",
+                "main.py" to "async def load_data():\n    return []",
+            ),
+        )
+        assertTrue(index.symbols.any { it.name == "calculate" && it.kind == ProjectSymbolKind.FUNCTION })
+        assertTrue(index.symbols.any { it.name == "launch" && it.kind == ProjectSymbolKind.FUNCTION })
+        assertTrue(index.symbols.any { it.name == "load_data" && it.kind == ProjectSymbolKind.FUNCTION })
+        val suggestions = LocalLanguageIntelligenceProvider.completions(
+            CompletionRequest(
+                file = "main.py",
+                language = StudioFileLanguage.PYTHON,
+                currentLine = "pri",
+                line = 0,
+                column = 3,
+                symbolIndex = index,
+            ),
+        )
+        assertTrue(suggestions.any { it.label == "print" && it.detail == "built-in" })
+    }
+
+    @Test
     fun capsLargeSymbolIndexesAndReferenceSearches() {
         val declarations = (1..20_001).joinToString("\n") { "class Type$it {}" }
         val index = ProjectSymbolIndex.build(mapOf("main.kt" to declarations))

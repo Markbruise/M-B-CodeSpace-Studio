@@ -32,6 +32,20 @@ internal data class SymbolReferenceSearch(
     val truncated: Boolean,
 )
 
+internal data class SymbolDocumentation(
+    val name: String,
+    val signature: String,
+    val file: String,
+    val line: Int,
+    val description: String,
+)
+
+internal data class SymbolRenameResult(
+    val sources: Map<String, String>,
+    val occurrences: Int,
+    val error: String? = null,
+)
+
 internal data class ProjectSymbolIndex(
     val sources: Map<String, String>,
     val symbols: List<ProjectSymbol>,
@@ -192,14 +206,24 @@ internal object LocalLanguageIntelligenceProvider : LanguageIntelligenceProvider
                         it.kind == ProjectSymbolKind.VARIABLE
                 }
             }
+            .sortedWith(
+                compareBy<ProjectSymbol> { !it.name.startsWith(prefix) }
+                    .thenBy { it.name.length }
+                    .thenBy { it.kind.ordinal }
+                    .thenBy { it.name.lowercase() },
+            )
             .map { CompletionCandidate(it.name, detail = "${it.kind.name.lowercase()} · ${it.file}:${it.line}", kind = it.kind) }
-        indexed.forEach { candidates.putIfAbsent(it.label, it) }
+        indexed.forEach { candidates.putIfAbsent(it.label.lowercase(), it) }
 
         if (context == CompletionContext.GENERAL) {
-            request.language.keywords.asSequence()
+            (request.language.keywords + languageBuiltins(request.language)).asSequence()
                 .filter { it.startsWith(prefix, ignoreCase = true) }
-                .forEach { keyword ->
-                    candidates.putIfAbsent(keyword, CompletionCandidate(keyword, detail = "keyword"))
+                .sortedBy { it.lowercase() }
+                .forEach { suggestion ->
+                    candidates.putIfAbsent(
+                        suggestion.lowercase(),
+                        CompletionCandidate(suggestion, detail = if (suggestion in request.language.keywords) "keyword" else "built-in"),
+                    )
                 }
         }
         return candidates.values.take(MAX_COMPLETION_ITEMS)
@@ -298,12 +322,26 @@ private fun symbolDeclarationPatterns(language: StudioFileLanguage): List<Symbol
         }
         StudioFileLanguage.PYTHON -> {
             add(ProjectSymbolKind.CLASS, """^\s*class\s+([A-Za-z_]\w*)""")
-            add(ProjectSymbolKind.FUNCTION, """^\s*def\s+([A-Za-z_]\w*)\s*\(""")
+            add(ProjectSymbolKind.FUNCTION, """^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(""")
             add(ProjectSymbolKind.VARIABLE, """^\s*([A-Za-z_]\w*)\s*=""")
             add(ProjectSymbolKind.IMPORT, """^\s*import\s+(?:.*\s+as\s+)?([A-Za-z_]\w*)""")
             add(ProjectSymbolKind.IMPORT, """^\s*from\s+\S+\s+import\s+(?:.*\s+as\s+)?([A-Za-z_]\w*)""")
         }
-        StudioFileLanguage.JAVA, StudioFileLanguage.JAVASCRIPT, StudioFileLanguage.TYPESCRIPT,
+        StudioFileLanguage.JAVA -> {
+            add(ProjectSymbolKind.CLASS, """\b(?:class|interface|enum|record)\s+($identifier)""")
+            add(ProjectSymbolKind.FUNCTION, """^\s*(?:(?:public|protected|private|static|final|abstract|synchronized|native)\s+)*(?:<[^>]+>\s*)?[\w.$<>?]+(?:\[\])*\s+($identifier)\s*\(""")
+            add(ProjectSymbolKind.VARIABLE, """\b(?:final\s+)?(?:var|boolean|byte|short|int|long|char|float|double|String|[A-Z]\w*(?:<[^>]+>)?)\s+($identifier)\s*(?:=|;)""")
+            add(ProjectSymbolKind.IMPORT, """^\s*import\s+(?:static\s+)?[\w.]+\.(\w+)\s*;""")
+        }
+        StudioFileLanguage.JAVASCRIPT, StudioFileLanguage.TYPESCRIPT -> {
+            add(ProjectSymbolKind.CLASS, """\b(?:class|interface|enum|type)\s+($identifier)""")
+            add(ProjectSymbolKind.FUNCTION, """\bfunction\s+($identifier)\s*\(""")
+            add(ProjectSymbolKind.FUNCTION, """\b(?:const|let|var)\s+($identifier)\s*=\s*(?:async\s+)?(?:\([^)]*\)|$identifier)\s*=>""")
+            add(ProjectSymbolKind.FUNCTION, """\b(?:const|let|var)\s+($identifier)\s*=\s*(?:async\s+)?function\b""")
+            add(ProjectSymbolKind.VARIABLE, """\b(?:const|let|var)\s+($identifier)""")
+            add(ProjectSymbolKind.IMPORT, """^\s*import\s+($identifier)\s+from\b""")
+            add(ProjectSymbolKind.IMPORT, """^\s*import\s+\{\s*(?:$identifier\s+as\s+)?($identifier)\s*}(?:\s+from\b.*)?""")
+        }
         StudioFileLanguage.PHP, StudioFileLanguage.C, StudioFileLanguage.CPP -> {
             add(ProjectSymbolKind.CLASS, """\b(?:class|interface|struct|enum|type)\s+($identifier)""")
             add(ProjectSymbolKind.FUNCTION, """\b(?:function|fn)\s+($identifier)\s*\(""")
@@ -323,9 +361,92 @@ internal fun definitionTarget(
     name: String,
     index: ProjectSymbolIndex,
     provider: LanguageIntelligenceProvider = LocalLanguageIntelligenceProvider,
-): SymbolReference? = provider.definitions(name, index).firstOrNull()?.let { symbol ->
-    SymbolReference(name, symbol.file, symbol.line, symbol.column, symbol.signature)
+    currentFile: String? = null,
+): SymbolReference? {
+    val definitions = provider.definitions(name, index)
+    val symbol = definitions.firstOrNull() ?: return null
+    val best = definitions.minWithOrNull(
+        compareBy<ProjectSymbol> { it.kind == ProjectSymbolKind.IMPORT }
+            .thenBy { it.file != currentFile }
+            .thenBy { it.file }
+            .thenBy { it.line },
+    ) ?: symbol
+    return SymbolReference(name, best.file, best.line, best.column, best.signature)
 }
+
+internal fun symbolDocumentation(
+    name: String,
+    index: ProjectSymbolIndex,
+    currentFile: String? = null,
+): SymbolDocumentation? {
+    val target = definitionTarget(name, index, currentFile = currentFile) ?: return null
+    val source = index.sources[target.file] ?: return null
+    val lines = source.split('\n')
+    val before = lines.take((target.line - 1).coerceAtLeast(0))
+    val comments = before.takeLastWhile { line ->
+        val trimmed = line.trim()
+        trimmed.startsWith("//") || trimmed.startsWith("#") ||
+            trimmed.startsWith("*") || trimmed.startsWith("/*")
+    }.map { line ->
+        line.trim().removePrefix("/**").removePrefix("/*").removePrefix("*/")
+            .removePrefix("*").removePrefix("//").removePrefix("#").trim()
+    }.filter(String::isNotBlank).joinToString("\n").take(MAX_DOCUMENTATION_LENGTH)
+    return SymbolDocumentation(
+        name = name,
+        signature = target.preview,
+        file = target.file,
+        line = target.line,
+        description = comments.ifBlank { "No documentation comment is available for this symbol." },
+    )
+}
+
+internal fun renameSymbolSources(
+    oldName: String,
+    newName: String,
+    index: ProjectSymbolIndex,
+): SymbolRenameResult {
+    if (!isIdentifierName(oldName)) {
+        return SymbolRenameResult(emptyMap(), 0, "The selected symbol name is not a valid identifier.")
+    }
+    if (!isIdentifierName(newName)) {
+        return SymbolRenameResult(emptyMap(), 0, "Enter a valid identifier name.")
+    }
+    if (index.truncated) {
+        return SymbolRenameResult(emptyMap(), 0, "Rename is unavailable because the symbol index is incomplete.")
+    }
+    if (oldName == newName) return SymbolRenameResult(index.sources, 0)
+    if (index.symbols.any { it.name == newName }) {
+        return SymbolRenameResult(emptyMap(), 0, "\"$newName\" is already declared in the indexed project.")
+    }
+    if (index.symbols.none { it.name == oldName }) {
+        return SymbolRenameResult(emptyMap(), 0, "\"$oldName\" has no indexed declaration.")
+    }
+    val pattern = Regex("""(?<![\p{L}\p{N}_$])${Regex.escape(oldName)}(?![\p{L}\p{N}_$])""")
+    var occurrences = 0
+    val renamed = index.sources.mapValues { (_, source) ->
+        pattern.replace(source) {
+            occurrences++
+            newName
+        }
+    }
+    return SymbolRenameResult(renamed, occurrences)
+}
+
+private fun isIdentifierName(name: String): Boolean =
+    name.length in 1..MAX_SYMBOL_NAME_LENGTH &&
+        (name.first().isLetter() || name.first() == '_' || name.first() == '$') &&
+        name.all { it.isLetterOrDigit() || it == '_' || it == '$' }
+
+private fun languageBuiltins(language: StudioFileLanguage): Set<String> = when (language) {
+    StudioFileLanguage.KOTLIN -> setOf("println", "print", "require", "check", "listOf", "mapOf", "setOf", "mutableListOf", "TODO")
+    StudioFileLanguage.JAVA -> setOf("String", "System", "Integer", "List", "Map", "Set", "ArrayList", "HashMap", "Objects")
+    StudioFileLanguage.JAVASCRIPT -> setOf("console", "Promise", "Array", "Object", "Map", "Set", "JSON", "Math", "Date", "Error", "fetch")
+    StudioFileLanguage.TYPESCRIPT -> setOf("console", "Promise", "Array", "Object", "Map", "Set", "JSON", "Math", "Date", "Error", "fetch")
+    StudioFileLanguage.PYTHON -> setOf("print", "len", "range", "str", "int", "float", "list", "dict", "set", "tuple", "enumerate", "zip", "isinstance")
+    else -> emptySet()
+}
+
+private const val MAX_DOCUMENTATION_LENGTH = 2_000
 
 internal class SymbolIndexScheduler(
     private val scope: CoroutineScope,

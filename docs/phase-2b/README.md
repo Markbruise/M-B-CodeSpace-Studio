@@ -55,6 +55,15 @@ increment. The broader validation commands remain:
 - Adds a `LanguageIntelligenceProvider` interface and an LSP client contract only; no language server or JSON-RPC transport is enabled.
 - See [the Phase 2B.6 implementation notes](PHASE-2B.6.md).
 
+## Phase 2B.7 — Advanced code intelligence
+
+- Adds touch-accessible symbol documentation, with declaration signature, location, and adjacent comments.
+- Improves definition choice by preferring a same-file declaration.
+- Adds bounded whole-identifier rename with invalid-name, declaration-conflict, and incomplete-index checks.
+- Ranks project completion candidates and adds common built-ins; improves declaration indexing for Java methods, JavaScript arrow functions, and Python async functions.
+- Keeps existing lexical references and diagnostic quick fixes integrated into the mobile-scrollable editor and Problems actions.
+- See [the Phase 2B.7 implementation notes](PHASE-2B.7.md).
+
 ## Next Phase 2B work
 
 1. Add a proper diagnostics abstraction and language-specific parsers rather than regex-only checks.

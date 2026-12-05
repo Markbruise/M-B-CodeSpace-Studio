@@ -93,6 +93,27 @@ JSON-RPC transport, language-server process, server download, or LSP-backed
 completion, navigation, or diagnostics in this release. See the
 [Phase 2B.6 implementation notes](docs/phase-2b/PHASE-2B.6.md).
 
+## Advanced code intelligence (Phase 2B.7)
+
+The editor adds a touch-accessible symbol Docs action that shows an indexed
+declaration, its nearby line-comment documentation when available, and its
+file/line location. Definition navigation prefers a matching declaration in
+the current file before choosing a deterministic project result. Rename Symbol
+updates bounded, complete indexed project snapshots and refuses incomplete
+indexes, invalid identifiers, or a name already declared in the project.
+Rename uses whole-identifier textual matching, so comments and strings may
+also be changed; review the reported changes and save them before continuing.
+
+Completion now ranks exact-case and shorter symbol matches ahead of other
+candidates and includes common Kotlin, Java, JavaScript/TypeScript, and Python
+built-ins. Indexing additionally recognizes common Java methods, JavaScript
+arrow functions, and Python async functions. The existing References view and
+diagnostic quick-fix actions remain available through the horizontally
+scrollable editor toolbar and Problems panel, respectively. All intelligence
+remains local, heuristic, bounded, and dependency-free; it is not a compiler,
+type resolver, or language server. See the
+[Phase 2B.7 implementation notes](docs/phase-2b/PHASE-2B.7.md).
+
 ## Project creation and navigation
 
 The New Project wizard creates real app-private project trees for Empty,

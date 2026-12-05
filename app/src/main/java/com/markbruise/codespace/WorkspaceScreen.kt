@@ -125,6 +125,8 @@ fun WorkspaceScreen(
     var referencesTruncated by remember { mutableStateOf(false) }
     var referenceSymbol by remember { mutableStateOf<String?>(null) }
     var referencesLoading by remember { mutableStateOf(false) }
+    var symbolRenameTarget by remember { mutableStateOf<String?>(null) }
+    var symbolRenameValue by remember { mutableStateOf("") }
     var diagnosticResult by remember {
         mutableStateOf(EditorDiagnosticResult(emptyMap(), emptyList()))
     }
@@ -331,12 +333,47 @@ fun WorkspaceScreen(
         openFile(path)
     }
 
+    fun requestSymbolRename(symbol: String) {
+        errorMessage = null
+        symbolRenameTarget = symbol
+        symbolRenameValue = symbol
+    }
+
+    fun applySymbolRename(oldName: String): Boolean {
+        if (projectTextSnapshot.truncated || projectSymbols.truncated || symbolIndexTruncated) {
+            errorMessage = "Rename is unavailable because the project symbol index is incomplete."
+            return false
+        }
+        val latestIndex = ProjectSymbolIndex.build(projectSymbols.sources + contents.toMap())
+        val renamed = renameSymbolSources(oldName, symbolRenameValue.trim(), latestIndex)
+        if (renamed.error != null) {
+            errorMessage = renamed.error
+            return false
+        }
+        if (renamed.occurrences == 0) {
+            errorMessage = "No occurrences of \"$oldName\" were found to rename."
+            return false
+        }
+        renamed.sources.forEach { (path, source) ->
+            if (source != latestIndex.sources[path]) {
+                contents[path] = source
+                if (path !in dirtyFiles) dirtyFiles.add(path)
+                updateIndexedDiskSource(path, source)
+            }
+        }
+        isDirty = activeFile?.let { it in dirtyFiles } == true
+        diagnosticsRefreshVersion++
+        symbolRenameTarget = null
+        errorMessage = "Renamed ${renamed.occurrences} occurrences. Changes are being saved automatically."
+        return true
+    }
+
     fun goToDefinition(symbol: String) {
         if (symbolIndexError != null) {
             errorMessage = symbolIndexError
             return
         }
-        val definition = definitionTarget(symbol, projectSymbols)
+        val definition = definitionTarget(symbol, projectSymbols, currentFile = activeFile)
         if (definition == null) {
             errorMessage = "No definition found for \"$symbol\" in indexed project files."
         } else {
@@ -855,6 +892,7 @@ fun WorkspaceScreen(
                                     onRequestQuickFix = { pendingDiagnosticQuickFix = it },
                                     onGoToDefinition = ::goToDefinition,
                                     onFindReferences = ::findReferences,
+                                    onRenameSymbol = ::requestSymbolRename,
                                     isSymbolIndexLoading = symbolIndexLoading,
                                     pendingSymbolNavigation = pendingSymbolNavigation
                                         ?.takeIf { it.file == activeFile },
@@ -1236,6 +1274,48 @@ fun WorkspaceScreen(
             },
             dismissButton = {
                 TextButton(onClick = { importDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    symbolRenameTarget?.let { symbol ->
+        AlertDialog(
+            onDismissRequest = { symbolRenameTarget = null },
+            title = { Text("Rename symbol") },
+            text = {
+                Column {
+                    Text(
+                        "Renames whole-word text matches in the complete indexed project. Comments and strings may also match.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = symbolRenameValue,
+                        onValueChange = { symbolRenameValue = it },
+                        label = { Text("New name") },
+                        singleLine = true,
+                    )
+                    if (projectTextSnapshot.truncated || projectSymbols.truncated || symbolIndexTruncated) {
+                        Text(
+                            "The project index is incomplete; rename cannot run safely.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !projectTextSnapshot.truncated &&
+                        !projectSymbols.truncated && !symbolIndexTruncated,
+                    onClick = {
+                        if (applySymbolRename(symbol)) symbolRenameTarget = null
+                    },
+                ) { Text("Rename all") }
+            },
+            dismissButton = {
+                TextButton(onClick = { symbolRenameTarget = null }) { Text("Cancel") }
             },
         )
     }
@@ -1815,6 +1895,7 @@ private fun EditorSurface(
     onRequestQuickFix: (ProjectDiagnostic) -> Unit = {},
     onGoToDefinition: (String) -> Unit = {},
     onFindReferences: (String) -> Unit = {},
+    onRenameSymbol: (String) -> Unit = {},
     pendingSymbolNavigation: SymbolReference? = null,
     onSymbolNavigationHandled: () -> Unit = {},
 ) {
@@ -1825,6 +1906,7 @@ private fun EditorSurface(
     var showCommandPalette by rememberSaveable { mutableStateOf(false) }
     var findText by rememberSaveable { mutableStateOf("") }
     var replaceText by rememberSaveable { mutableStateOf("") }
+    var symbolHelp by remember { mutableStateOf<SymbolDocumentation?>(null) }
     var selectedDiagnostic by remember { mutableStateOf<ProjectDiagnostic?>(null) }
     var lastDiagnosticSource by remember { mutableStateOf<String?>(null) }
     var lastRenderedDiagnostics by remember { mutableStateOf<List<ProjectDiagnostic>?>(null) }
@@ -1853,6 +1935,19 @@ private fun EditorSurface(
         val current = editor ?: return null
         val cursor = current.cursor
         return identifierAt(current.text.toString(), cursor.leftLine, cursor.leftColumn)
+    }
+
+    fun showSymbolDocumentation(): Boolean {
+        val symbol = cursorSymbol() ?: return false
+        symbolHelp = symbolDocumentation(symbol, symbolIndexRef.value, fileName)
+            ?: SymbolDocumentation(
+                symbol,
+                "No indexed declaration",
+                fileName,
+                editor?.cursor?.leftLine?.plus(1) ?: 1,
+                "No documentation is available in the indexed project.",
+            )
+        return true
     }
 
     LaunchedEffect(jumpToDiagnostic, editor) {
@@ -1949,6 +2044,14 @@ private fun EditorSurface(
                 onClick = { cursorSymbol()?.let(onFindReferences) },
                 enabled = !isSymbolIndexLoading,
             ) { Text("References") }
+            TextButton(
+                onClick = { cursorSymbol()?.let(onRenameSymbol) },
+                enabled = !isSymbolIndexLoading && cursorSymbol() != null,
+            ) { Text("Rename") }
+            TextButton(
+                onClick = { showSymbolDocumentation() },
+                enabled = !isSymbolIndexLoading && cursorSymbol() != null,
+            ) { Text("Docs") }
             TextButton(onClick = { editor?.hideAutoCompleteWindow() }) {
                 Text("Dismiss suggestions")
             }
@@ -2126,6 +2229,27 @@ private fun EditorSurface(
                 editor = current
             },
         )
+        symbolHelp?.let { documentation ->
+            AlertDialog(
+                onDismissRequest = { symbolHelp = null },
+                title = { Text(documentation.name) },
+                text = {
+                    Column {
+                        Text(documentation.signature, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "${documentation.file}:${documentation.line}",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        SelectionContainer { Text(documentation.description) }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { symbolHelp = null }) { Text("Close") }
+                },
+            )
+        }
     }
 }
 
