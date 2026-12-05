@@ -79,6 +79,17 @@ class StudioNavigationTest {
     }
 
     @Test
+    fun commandPaletteIsAvailableFromTheEditorToolbar() {
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("main.py").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Commands").performClick()
+        composeRule.onNodeWithText("Command Palette").assertIsDisplayed()
+        composeRule.onNodeWithText("Save file                         Ctrl+S").assertIsDisplayed()
+        composeRule.onNodeWithText("Close").performClick()
+    }
+
+    @Test
     fun updateCenterIsAvailableInsideSettings() {
         composeRule.onNodeWithContentDescription("Workspace settings").performClick()
         composeRule.onNodeWithText("Update Center").performClick()

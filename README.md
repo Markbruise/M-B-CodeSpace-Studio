@@ -12,8 +12,10 @@ Android-first coding workstation foundation for Android 11 and later.
 - App-private Starter Project with editable, saveable local files and multi-file tabs
 - Native Sora editor with incremental highlighting, line numbers, completion, find/replace, undo/redo, and touch/IME editing
 - Real static HTML/CSS/JavaScript preview in Android WebView, with project-local assets and JavaScript console output
+- File-extension detection and editor syntax highlighting/completion for HTML, CSS, JavaScript, TypeScript, Python, Java, Kotlin, C, C++, and PHP
 - Nested file/folder creation, rename/move, confirmed recursive deletion, ZIP import/export through Android's document picker
 - Debounced auto-save with recovery copies for interrupted edits
+- Local static diagnostics in the Problems panel with severity counts and conservative quick fixes
 - HTML, CSS, JavaScript, TypeScript, JSON, Markdown, XML, and Kotlin file recognition
 - Persistent appearance, open tabs, active file, panel selection, and panel layout
 - Light, dark, and system appearance choices
@@ -42,6 +44,76 @@ in the editor. App project folders are excluded from Android cloud backup and
 device transfer; export a ZIP before uninstalling, resetting, or migrating a
 device.
 
+## Local diagnostics (Phase 2B.5)
+
+The Problems panel analyzes currently open editor buffers locally and reports
+selected markers for JavaScript/TypeScript debugger statements, TODO markers,
+trailing whitespace, and malformed JSON. Findings include severity, file,
+1-based line/column, and a stable rule code. Trailing-whitespace and debugger
+statement rules provide conservative line-level quick fixes; the debugger fix
+is offered only for a standalone statement.
+
+Edits are analyzed after a 350 ms quiet period on a background dispatcher.
+Outdated analyses are cancelled or ignored, and findings are displayed only
+when their analyzed file snapshot still matches the open buffer. Saving or
+reopening a file also schedules a fresh analysis. The active editor shows
+severity-colored diagnostic underlines, gutter/line highlighting, and the
+selected finding's details. Previous/Next Problem navigation wraps through
+diagnostics in open files; selecting a Problems entry opens its file and moves
+the cursor to the reported 1-based line and column. Quick fixes validate the
+original source line and apply through Sora's editor text model so normal
+undo/redo remains available.
+
+These checks are lightweight heuristics, not compiler output, type checking,
+a language server, or full language linting. See the
+[Phase 2B.5 implementation notes](docs/phase-2b/PHASE-2B.5.md).
+
+## Language intelligence (Phase 2B.6)
+
+The Sora completion popup now combines language keywords with matching symbols
+from the project index. Suggestions are context-filtered for imports and
+member access, limited to 64 candidates, and delayed briefly so superseded
+requests are ignored. Sora supplies popup selection, keyboard navigation,
+acceptance, and dismissal. The editor toolbar provides Go to Definition and
+Find References actions for the identifier at the caret. References appear in
+the dedicated bottom-panel tab and navigate to their file and line.
+
+The project symbol index updates asynchronously for open-buffer edits and is
+bounded to 200 files, 512 KiB per indexed file, and 8 MiB total source. The
+index is capped at 20,000 declarations; reference search returns at most 500
+matches. It recognizes common class, function, variable, and import declarations in
+Kotlin, Java, JavaScript/TypeScript, Python, C/C++, and PHP. Definition and
+reference matching is syntactic/textual, not a full parser or semantic resolver;
+reference results may include comments and string literals. Existing diagnostic
+rules run behind the new language-provider interface; no new compiler or
+language-server diagnostics are claimed.
+
+An LSP client interface is defined as an integration seam only. There is no
+JSON-RPC transport, language-server process, server download, or LSP-backed
+completion, navigation, or diagnostics in this release. See the
+[Phase 2B.6 implementation notes](docs/phase-2b/PHASE-2B.6.md).
+
+## Advanced code intelligence (Phase 2B.7)
+
+The editor adds a touch-accessible symbol Docs action that shows an indexed
+declaration, its nearby line-comment documentation when available, and its
+file/line location. Definition navigation prefers a matching declaration in
+the current file before choosing a deterministic project result. Rename Symbol
+updates bounded, complete indexed project snapshots and refuses incomplete
+indexes, invalid identifiers, or a name already declared in the project.
+Rename uses whole-identifier textual matching, so comments and strings may
+also be changed; review the reported changes and save them before continuing.
+
+Completion now ranks exact-case and shorter symbol matches ahead of other
+candidates and includes common Kotlin, Java, JavaScript/TypeScript, and Python
+built-ins. Indexing additionally recognizes common Java methods, JavaScript
+arrow functions, and Python async functions. The existing References view and
+diagnostic quick-fix actions remain available through the horizontally
+scrollable editor toolbar and Problems panel, respectively. All intelligence
+remains local, heuristic, bounded, and dependency-free; it is not a compiler,
+type resolver, or language server. See the
+[Phase 2B.7 implementation notes](docs/phase-2b/PHASE-2B.7.md).
+
 ## Project creation and navigation
 
 The New Project wizard creates real app-private project trees for Empty,
@@ -68,11 +140,12 @@ states that mobile browsers/mobile web frameworks are unsupported.
 
 The UI does not pretend that unimplemented services work: terminal execution,
 Android shell commands, Node.js, executable extensions, debugging, and
-diagnostics remain unavailable. Extension packages can be imported and managed,
-but their contents are inert and are never loaded or executed. Marketplace
-downloads require HTTPS and a catalog SHA-256; this is integrity checking, not
-a publisher signature. Permission choices are recorded but do not grant
-capabilities until an isolated runtime exists. See the
+compiler and language-server diagnostics remain unavailable. Extension
+packages can be imported and managed, but their contents are inert and are
+never loaded or executed. Marketplace downloads require HTTPS and a catalog
+SHA-256; this is integrity checking, not a publisher signature. Permission
+choices are recorded but do not grant capabilities until an isolated runtime
+exists. See the
 [extension SDK](docs/extensions.md) for the package and catalog formats.
 
 The first execution stage is a genuine WebView preview: project

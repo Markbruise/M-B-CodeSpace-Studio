@@ -193,7 +193,7 @@ private fun StudioNavigation(
         }
         composable(DEVELOPMENT_ROUTE) {
             StudioRouteFrame(DEVELOPMENT_ROUTE, ::navigate) {
-                StudioCapabilityScreen(DEVELOPMENT_ROUTE, ::navigateHome)
+                StudioCapabilityScreen(DEVELOPMENT_ROUTE, ::navigateHome, projectStore)
             }
         }
         composable(BUILD_DEPLOY_ROUTE) {

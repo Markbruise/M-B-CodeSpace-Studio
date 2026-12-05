@@ -7,9 +7,17 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import io.github.rosemoe.sora.lang.diagnostic.DiagnosticDetail
+import io.github.rosemoe.sora.lang.diagnostic.DiagnosticsContainer
+import io.github.rosemoe.sora.lang.diagnostic.DiagnosticRegion
+import io.github.rosemoe.sora.lang.styling.Styles
+import io.github.rosemoe.sora.lang.styling.color.ConstColor
+import io.github.rosemoe.sora.lang.styling.line.LineBackground
+import io.github.rosemoe.sora.lang.styling.line.LineGutterBackground
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorSearcher
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
+import io.github.rosemoe.sora.widget.style.DiagnosticIndicatorStyle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -94,6 +102,7 @@ fun WorkspaceScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var projectName by rememberSaveable { mutableStateOf(store.activeProject()) }
     val storageMutex = remember { Mutex() }
     val files = remember { mutableStateListOf<String>() }
     val directories = remember { mutableStateListOf<String>() }
@@ -103,8 +112,89 @@ fun WorkspaceScreen(
     val tabs = remember { mutableStateListOf<String>() }
     val contents = remember { mutableStateMapOf<String, String>() }
     val dirtyFiles = remember { mutableStateListOf<String>() }
+    var projectTextSnapshot by remember {
+        mutableStateOf(ProjectTextSnapshot(emptyMap(), truncated = false))
+    }
+    var projectSymbols by remember { mutableStateOf(ProjectSymbolIndex.build(emptyMap())) }
+    val projectSymbolsRef = remember { ProjectSymbolIndexRef() }
+    var projectFilesLoading by remember { mutableStateOf(true) }
+    var symbolIndexLoading by remember { mutableStateOf(true) }
+    var symbolIndexTruncated by remember { mutableStateOf(false) }
+    var symbolIndexError by remember { mutableStateOf<String?>(null) }
+    var referenceResults by remember { mutableStateOf<List<SymbolReference>>(emptyList()) }
+    var referencesTruncated by remember { mutableStateOf(false) }
+    var referenceSymbol by remember { mutableStateOf<String?>(null) }
+    var referencesLoading by remember { mutableStateOf(false) }
+    var symbolRenameTarget by remember { mutableStateOf<String?>(null) }
+    var symbolRenameValue by remember { mutableStateOf("") }
+    var diagnosticResult by remember {
+        mutableStateOf(EditorDiagnosticResult(emptyMap(), emptyList()))
+    }
+    var pendingDiagnosticNavigation by remember { mutableStateOf<ProjectDiagnostic?>(null) }
+    var pendingDiagnosticQuickFix by remember { mutableStateOf<ProjectDiagnostic?>(null) }
+    var pendingSymbolNavigation by remember { mutableStateOf<SymbolReference?>(null) }
+    var diagnosticsRefreshVersion by remember { mutableIntStateOf(0) }
+
+    val diagnosticScheduler = remember(scope) {
+        EditorDiagnosticScheduler(scope) { diagnosticResult = it }
+    }
+    DisposableEffect(diagnosticScheduler) {
+        onDispose { diagnosticScheduler.cancel() }
+    }
+    val symbolIndexScheduler = remember(scope) {
+        SymbolIndexScheduler(scope) { index ->
+            projectSymbols = index
+            projectSymbolsRef.value = index
+            symbolIndexTruncated = symbolIndexTruncated || index.truncated
+            symbolIndexLoading = false
+        }
+    }
+    DisposableEffect(symbolIndexScheduler) {
+        onDispose { symbolIndexScheduler.cancel() }
+    }
+    LaunchedEffect(projectName, files.toList()) {
+        projectFilesLoading = true
+        symbolIndexLoading = true
+        symbolIndexError = null
+        symbolIndexTruncated = false
+        projectTextSnapshot = ProjectTextSnapshot(emptyMap(), truncated = false)
+        projectSymbols = ProjectSymbolIndex.build(emptyMap())
+        projectSymbolsRef.value = projectSymbols
+        try {
+            projectTextSnapshot = withContext(Dispatchers.IO) { store.readProjectTextSnapshot() }
+            projectFilesLoading = false
+        } catch (error: IOException) {
+            symbolIndexError = error.message ?: "Could not read project files for symbol indexing."
+            projectFilesLoading = false
+            symbolIndexLoading = false
+        }
+    }
+    val openBuffersSnapshot = contents.toMap()
+    LaunchedEffect(projectName, projectTextSnapshot, openBuffersSnapshot, projectFilesLoading) {
+        if (projectFilesLoading) return@LaunchedEffect
+        symbolIndexLoading = true
+        val boundedSources = withContext(Dispatchers.Default) {
+            boundProjectSources(projectTextSnapshot.sources, openBuffersSnapshot)
+        }
+        symbolIndexTruncated = projectTextSnapshot.truncated || boundedSources.truncated
+        symbolIndexScheduler.schedule(boundedSources.sources)
+    }
+    LaunchedEffect(referenceSymbol, projectSymbols) {
+        val symbol = referenceSymbol ?: return@LaunchedEffect
+        referencesLoading = true
+        val found = withContext(Dispatchers.Default) {
+            LocalLanguageIntelligenceProvider.references(symbol, projectSymbols)
+        }
+        referenceResults = found.results
+        referencesTruncated = found.truncated
+        referencesLoading = false
+    }
+    val diagnosticsSnapshot = contents.toMap()
+    LaunchedEffect(diagnosticsSnapshot, diagnosticsRefreshVersion) {
+        diagnosticScheduler.schedule(diagnosticsSnapshot)
+    }
+    val editorDiagnostics = currentDiagnostics(diagnosticResult, contents.toMap())
     var activeFile by rememberSaveable { mutableStateOf(store.activeFile()) }
-    var projectName by rememberSaveable { mutableStateOf(store.activeProject()) }
     var isDirty by rememberSaveable { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -197,6 +287,7 @@ fun WorkspaceScreen(
             if (name !in tabs) tabs.add(name)
             activeFile = name
             isDirty = name in dirtyFiles
+            diagnosticsRefreshVersion++
             store.saveActiveFile(name)
             store.saveTabs(tabs.toList())
             return
@@ -208,6 +299,7 @@ fun WorkspaceScreen(
                 }
                 if (name !in tabs) tabs.add(name)
                 contents[name] = value
+                diagnosticsRefreshVersion++
                 activeFile = name
                 if (withContext(Dispatchers.IO) { store.readRecovery(name) } != null &&
                     name !in dirtyFiles
@@ -220,6 +312,85 @@ fun WorkspaceScreen(
                 errorMessage = error.message ?: "Could not open the selected file."
             }
         }
+    }
+
+    fun updateIndexedDiskSource(name: String, source: String) {
+        if (name !in projectTextSnapshot.sources) return
+        if (source.length > MAX_PROJECT_INTELLIGENCE_FILE_BYTES) {
+            projectTextSnapshot = projectTextSnapshot.copy(
+                sources = projectTextSnapshot.sources - name,
+                truncated = true,
+            )
+        } else {
+            projectTextSnapshot = projectTextSnapshot.copy(
+                sources = projectTextSnapshot.sources + (name to source),
+            )
+        }
+    }
+
+    fun navigateToSymbol(path: String, line: Int, column: Int, symbol: String) {
+        pendingSymbolNavigation = SymbolReference(symbol, path, line, column, "")
+        openFile(path)
+    }
+
+    fun requestSymbolRename(symbol: String) {
+        errorMessage = null
+        symbolRenameTarget = symbol
+        symbolRenameValue = symbol
+    }
+
+    fun applySymbolRename(oldName: String): Boolean {
+        if (projectTextSnapshot.truncated || projectSymbols.truncated || symbolIndexTruncated) {
+            errorMessage = "Rename is unavailable because the project symbol index is incomplete."
+            return false
+        }
+        val latestIndex = ProjectSymbolIndex.build(projectSymbols.sources + contents.toMap())
+        val renamed = renameSymbolSources(oldName, symbolRenameValue.trim(), latestIndex)
+        if (renamed.error != null) {
+            errorMessage = renamed.error
+            return false
+        }
+        if (renamed.occurrences == 0) {
+            errorMessage = "No occurrences of \"$oldName\" were found to rename."
+            return false
+        }
+        renamed.sources.forEach { (path, source) ->
+            if (source != latestIndex.sources[path]) {
+                contents[path] = source
+                if (path !in dirtyFiles) dirtyFiles.add(path)
+                updateIndexedDiskSource(path, source)
+            }
+        }
+        isDirty = activeFile?.let { it in dirtyFiles } == true
+        diagnosticsRefreshVersion++
+        symbolRenameTarget = null
+        errorMessage = "Renamed ${renamed.occurrences} occurrences. Changes are being saved automatically."
+        return true
+    }
+
+    fun goToDefinition(symbol: String) {
+        if (symbolIndexError != null) {
+            errorMessage = symbolIndexError
+            return
+        }
+        val definition = definitionTarget(symbol, projectSymbols, currentFile = activeFile)
+        if (definition == null) {
+            errorMessage = "No definition found for \"$symbol\" in indexed project files."
+        } else {
+            errorMessage = null
+            navigateToSymbol(definition.file, definition.line, definition.column, symbol)
+        }
+    }
+
+    fun findReferences(symbol: String) {
+        referenceSymbol = symbol
+        referenceResults = emptyList()
+        referencesTruncated = false
+        referencesLoading = true
+        bottomView = "References"
+        bottomExpanded = true
+        store.saveSelection("bottom_view", bottomView)
+        store.savePanel("bottom_expanded", true)
     }
 
     fun applyAiResponse(contentsForFile: String) {
@@ -310,6 +481,7 @@ fun WorkspaceScreen(
                     }
                 }
                 pendingContents.forEach { (name, value) ->
+                    updateIndexedDiskSource(name, value)
                     if (contents[name] == value) dirtyFiles.remove(name)
                 }
                 isDirty = activeFile?.let { it in dirtyFiles } == true
@@ -334,11 +506,13 @@ fun WorkspaceScreen(
                         store.clearRecovery(name)
                     }
                 }
+                updateIndexedDiskSource(name, value)
                 if (contents[name] == value) {
                     dirtyFiles.remove(name)
                 }
                 isDirty = activeFile?.let { it in dirtyFiles } == true
                 errorMessage = null
+                diagnosticsRefreshVersion++
                 onSaved?.invoke()
             } catch (error: IOException) {
                 errorMessage = error.message ?: "Could not save the selected file."
@@ -528,6 +702,7 @@ fun WorkspaceScreen(
                             store.clearRecovery(name)
                         }
                     }
+                    updateIndexedDiskSource(name, value)
                     if (contents[name] == value) dirtyFiles.remove(name)
                 } catch (error: IOException) {
                     errorMessage = error.message ?: "Could not auto-save $name."
@@ -697,6 +872,33 @@ fun WorkspaceScreen(
                                     onSave = { saveActiveFile() },
                                     onNewFile = ::requestNewFile,
                                     onClose = { closeFile(activeFile.orEmpty()) },
+                                    jumpToDiagnostic = pendingDiagnosticNavigation
+                                        ?.takeIf { it.file == activeFile },
+                                    diagnostics = editorDiagnostics.filter { it.file == activeFile },
+                                    allDiagnostics = editorDiagnostics,
+                                    symbolIndexRef = projectSymbolsRef,
+                                    onJumpHandled = { pendingDiagnosticNavigation = null },
+                                    onNavigateToDiagnostic = { finding ->
+                                        pendingDiagnosticNavigation = finding
+                                        if (finding.file != activeFile) openFile(finding.file)
+                                    },
+                                    pendingQuickFix = pendingDiagnosticQuickFix
+                                        ?.takeIf { it.file == activeFile },
+                                    onQuickFixHandled = { applied ->
+                                        pendingDiagnosticQuickFix = null
+                                        errorMessage = if (applied) null
+                                        else "This quick fix no longer matches the current line."
+                                    },
+                                    onRequestQuickFix = { pendingDiagnosticQuickFix = it },
+                                    onGoToDefinition = ::goToDefinition,
+                                    onFindReferences = ::findReferences,
+                                    onRenameSymbol = ::requestSymbolRename,
+                                    isSymbolIndexLoading = symbolIndexLoading,
+                                    pendingSymbolNavigation = pendingSymbolNavigation
+                                        ?.takeIf { it.file == activeFile },
+                                    onSymbolNavigationHandled = {
+                                        pendingSymbolNavigation = null
+                                    },
                                 )
                             }
                         }
@@ -876,6 +1078,34 @@ fun WorkspaceScreen(
                         store.savePanel("bottom_expanded", false)
                     },
                     onClearOutput = { executionOutput.clear() },
+                    diagnostics = editorDiagnostics,
+                    onDiagnosticClick = { finding ->
+                        if (finding.file.isNotBlank()) {
+                            pendingDiagnosticNavigation = finding
+                            openFile(finding.file)
+                            bottomView = "Problems"
+                            bottomExpanded = true
+                            store.saveSelection("bottom_view", bottomView)
+                            store.savePanel("bottom_expanded", true)
+                        }
+                    },
+                    onApplyQuickFix = { diagnostic ->
+                        pendingDiagnosticQuickFix = diagnostic
+                        if (diagnostic.file != activeFile) {
+                            pendingDiagnosticNavigation = diagnostic
+                            openFile(diagnostic.file)
+                        }
+                    },
+                    references = referenceResults,
+                    referenceSymbol = referenceSymbol,
+                    referencesLoading = referencesLoading,
+                    referencesTruncated = referencesTruncated,
+                    symbolIndexLoading = symbolIndexLoading,
+                    symbolIndexError = symbolIndexError,
+                    symbolIndexTruncated = symbolIndexTruncated,
+                    onReferenceClick = { reference ->
+                        navigateToSymbol(reference.file, reference.line, reference.column, reference.name)
+                    },
                 )
             }
         }
@@ -898,6 +1128,34 @@ fun WorkspaceScreen(
                     },
                     onHide = { compactBottomOpen = false },
                     onClearOutput = { executionOutput.clear() },
+                    diagnostics = editorDiagnostics,
+                    onDiagnosticClick = { finding ->
+                        if (finding.file.isNotBlank()) {
+                            pendingDiagnosticNavigation = finding
+                            openFile(finding.file)
+                            bottomView = "Problems"
+                            bottomExpanded = true
+                            store.saveSelection("bottom_view", bottomView)
+                            store.savePanel("bottom_expanded", true)
+                        }
+                    },
+                    onApplyQuickFix = { diagnostic ->
+                        pendingDiagnosticQuickFix = diagnostic
+                        if (diagnostic.file != activeFile) {
+                            pendingDiagnosticNavigation = diagnostic
+                            openFile(diagnostic.file)
+                        }
+                    },
+                    references = referenceResults,
+                    referenceSymbol = referenceSymbol,
+                    referencesLoading = referencesLoading,
+                    referencesTruncated = referencesTruncated,
+                    symbolIndexLoading = symbolIndexLoading,
+                    symbolIndexError = symbolIndexError,
+                    symbolIndexTruncated = symbolIndexTruncated,
+                    onReferenceClick = { reference ->
+                        navigateToSymbol(reference.file, reference.line, reference.column, reference.name)
+                    },
                 )
             }
         }
@@ -1016,6 +1274,48 @@ fun WorkspaceScreen(
             },
             dismissButton = {
                 TextButton(onClick = { importDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    symbolRenameTarget?.let { symbol ->
+        AlertDialog(
+            onDismissRequest = { symbolRenameTarget = null },
+            title = { Text("Rename symbol") },
+            text = {
+                Column {
+                    Text(
+                        "Renames whole-word text matches in the complete indexed project. Comments and strings may also match.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = symbolRenameValue,
+                        onValueChange = { symbolRenameValue = it },
+                        label = { Text("New name") },
+                        singleLine = true,
+                    )
+                    if (projectTextSnapshot.truncated || projectSymbols.truncated || symbolIndexTruncated) {
+                        Text(
+                            "The project index is incomplete; rename cannot run safely.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !projectTextSnapshot.truncated &&
+                        !projectSymbols.truncated && !symbolIndexTruncated,
+                    onClick = {
+                        if (applySymbolRename(symbol)) symbolRenameTarget = null
+                    },
+                ) { Text("Rename all") }
+            },
+            dismissButton = {
+                TextButton(onClick = { symbolRenameTarget = null }) { Text("Cancel") }
             },
         )
     }
@@ -1583,16 +1883,118 @@ private fun EditorSurface(
     onSave: () -> Unit,
     onNewFile: () -> Unit,
     onClose: () -> Unit,
+    jumpToDiagnostic: ProjectDiagnostic? = null,
+    diagnostics: List<ProjectDiagnostic> = emptyList(),
+    allDiagnostics: List<ProjectDiagnostic> = diagnostics,
+    symbolIndexRef: ProjectSymbolIndexRef = ProjectSymbolIndexRef(),
+    isSymbolIndexLoading: Boolean = false,
+    onJumpHandled: () -> Unit = {},
+    onNavigateToDiagnostic: (ProjectDiagnostic) -> Unit = {},
+    pendingQuickFix: ProjectDiagnostic? = null,
+    onQuickFixHandled: (Boolean) -> Unit = {},
+    onRequestQuickFix: (ProjectDiagnostic) -> Unit = {},
+    onGoToDefinition: (String) -> Unit = {},
+    onFindReferences: (String) -> Unit = {},
+    onRenameSymbol: (String) -> Unit = {},
+    pendingSymbolNavigation: SymbolReference? = null,
+    onSymbolNavigationHandled: () -> Unit = {},
 ) {
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val editorScheme = remember(darkTheme) { studioEditorColorScheme(darkTheme) }
     var editor by remember { mutableStateOf<CodeEditor?>(null) }
     var showFindReplace by rememberSaveable { mutableStateOf(false) }
+    var showCommandPalette by rememberSaveable { mutableStateOf(false) }
     var findText by rememberSaveable { mutableStateOf("") }
     var replaceText by rememberSaveable { mutableStateOf("") }
+    var symbolHelp by remember { mutableStateOf<SymbolDocumentation?>(null) }
+    var selectedDiagnostic by remember { mutableStateOf<ProjectDiagnostic?>(null) }
+    var lastDiagnosticSource by remember { mutableStateOf<String?>(null) }
+    var lastRenderedDiagnostics by remember { mutableStateOf<List<ProjectDiagnostic>?>(null) }
+    val decoratedDiagnosticLines = remember { mutableSetOf<Int>() }
 
     DisposableEffect(editor) {
         onDispose { editor?.release() }
+    }
+
+    fun selectDiagnostic(finding: ProjectDiagnostic) {
+        val current = editor ?: return
+        val line = (finding.line - 1).coerceIn(0, current.text.lineCount - 1)
+        val lineLength = current.text.getLineString(line).length
+        val column = (finding.column - 1).coerceIn(0, lineLength)
+        current.setSelection(line, column)
+        current.ensureSelectionVisible()
+        selectedDiagnostic = finding
+    }
+
+    fun navigateDiagnostic(direction: DiagnosticDirection) {
+        adjacentDiagnostic(allDiagnostics, selectedDiagnostic, direction)
+            ?.let(onNavigateToDiagnostic)
+    }
+
+    fun cursorSymbol(): String? {
+        val current = editor ?: return null
+        val cursor = current.cursor
+        return identifierAt(current.text.toString(), cursor.leftLine, cursor.leftColumn)
+    }
+
+    fun showSymbolDocumentation(): Boolean {
+        val symbol = cursorSymbol() ?: return false
+        symbolHelp = symbolDocumentation(symbol, symbolIndexRef.value, fileName)
+            ?: SymbolDocumentation(
+                symbol,
+                "No indexed declaration",
+                fileName,
+                editor?.cursor?.leftLine?.plus(1) ?: 1,
+                "No documentation is available in the indexed project.",
+            )
+        return true
+    }
+
+    LaunchedEffect(jumpToDiagnostic, editor) {
+        val target = jumpToDiagnostic
+        if (target != null && target.file == fileName && editor != null) {
+            selectDiagnostic(target)
+            onJumpHandled()
+        }
+    }
+
+    LaunchedEffect(pendingQuickFix, editor) {
+        val finding = pendingQuickFix
+        val current = editor
+        if (finding != null && finding.file == fileName && current != null) {
+            val lineIndex = finding.line - 1
+            if (lineIndex !in 0 until current.text.lineCount) {
+                onQuickFixHandled(false)
+                return@LaunchedEffect
+            }
+            val line = current.text.getLineString(lineIndex)
+            val replacement = applicableQuickFixReplacement(finding, line)
+            if (replacement != null) {
+                current.text.replace(lineIndex, 0, lineIndex, line.length, replacement)
+                current.setSelection(lineIndex, replacement.length)
+                current.ensureSelectionVisible()
+                selectedDiagnostic = finding
+                onQuickFixHandled(true)
+            } else {
+                onQuickFixHandled(false)
+            }
+        }
+    }
+
+    LaunchedEffect(pendingSymbolNavigation, editor) {
+        val target = pendingSymbolNavigation
+        val current = editor
+        if (target != null && target.file == fileName && current != null) {
+            val line = (target.line - 1).coerceIn(0, current.text.lineCount - 1)
+            val column = (target.column - 1).coerceIn(0, current.text.getLineString(line).length)
+            current.setSelection(line, column)
+            current.ensureSelectionVisible()
+            onSymbolNavigationHandled()
+        }
+    }
+
+    LaunchedEffect(diagnostics) {
+        if (selectedDiagnostic !in diagnostics) selectedDiagnostic = null
     }
 
     Column(
@@ -1602,6 +2004,10 @@ private fun EditorSurface(
             .onPreviewKeyEvent { event ->
                 if (event.nativeKeyEvent.action != KeyEvent.ACTION_DOWN || !event.isCtrlPressed) {
                     return@onPreviewKeyEvent false
+                }
+                if (event.nativeKeyEvent.isShiftPressed && event.key == Key.P) {
+                    showCommandPalette = true
+                    return@onPreviewKeyEvent true
                 }
                 when (event.key) {
                     Key.S -> { onSave(); true }
@@ -1622,12 +2028,99 @@ private fun EditorSurface(
             TextButton(onClick = onSave) { Text("Save file") }
             TextButton(onClick = { editor?.undo() }, enabled = editor?.canUndo() == true) { Text("Undo") }
             TextButton(onClick = { editor?.redo() }, enabled = editor?.canRedo() == true) { Text("Redo") }
+            TextButton(
+                onClick = { navigateDiagnostic(DiagnosticDirection.PREVIOUS) },
+                enabled = diagnostics.isNotEmpty(),
+            ) { Text("Previous problem") }
+            TextButton(
+                onClick = { navigateDiagnostic(DiagnosticDirection.NEXT) },
+                enabled = diagnostics.isNotEmpty(),
+            ) { Text("Next problem") }
+            TextButton(
+                onClick = { cursorSymbol()?.let(onGoToDefinition) },
+                enabled = !isSymbolIndexLoading,
+            ) { Text("Definition") }
+            TextButton(
+                onClick = { cursorSymbol()?.let(onFindReferences) },
+                enabled = !isSymbolIndexLoading,
+            ) { Text("References") }
+            TextButton(
+                onClick = { cursorSymbol()?.let(onRenameSymbol) },
+                enabled = !isSymbolIndexLoading && cursorSymbol() != null,
+            ) { Text("Rename") }
+            TextButton(
+                onClick = { showSymbolDocumentation() },
+                enabled = !isSymbolIndexLoading && cursorSymbol() != null,
+            ) { Text("Docs") }
+            TextButton(onClick = { editor?.hideAutoCompleteWindow() }) {
+                Text("Dismiss suggestions")
+            }
             TextButton(onClick = { showFindReplace = !showFindReplace }) { Text("Find / Replace") }
+            TextButton(onClick = { showCommandPalette = true }) { Text("Commands") }
             Text(
                 StudioFileLanguage.fromFileName(fileName).name.lowercase().replaceFirstChar(Char::uppercase),
                 modifier = Modifier.padding(horizontal = 10.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        selectedDiagnostic?.takeIf { it in diagnostics }?.let { finding ->
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    "${finding.severity.name}  ${finding.problemLocation()}",
+                    color = when (finding.severity) {
+                        ProjectDiagnostic.Severity.ERROR -> MaterialTheme.colorScheme.error
+                        ProjectDiagnostic.Severity.WARNING -> MaterialTheme.colorScheme.tertiary
+                        ProjectDiagnostic.Severity.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Text(finding.message, style = MaterialTheme.typography.bodySmall)
+                finding.quickFix?.let { fix ->
+                    TextButton(onClick = { onRequestQuickFix(finding) }) {
+                        Text(fix.title)
+                    }
+                }
+            }
+        }
+        if (showCommandPalette) {
+            AlertDialog(
+                onDismissRequest = { showCommandPalette = false },
+                title = { Text("Command Palette") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "Choose a workspace command",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = { showCommandPalette = false; onSave() }) {
+                            Text("Save file                         Ctrl+S")
+                        }
+                        TextButton(onClick = { showCommandPalette = false; onNewFile() }) {
+                            Text("New file                         Ctrl+N")
+                        }
+                        TextButton(onClick = { showCommandPalette = false; showFindReplace = true }) {
+                            Text("Find / Replace                 Ctrl+F")
+                        }
+                        TextButton(onClick = { showCommandPalette = false; editor?.undo() }) {
+                            Text("Undo                              Ctrl+Z")
+                        }
+                        TextButton(onClick = { showCommandPalette = false; editor?.redo() }) {
+                            Text("Redo                              Ctrl+Y")
+                        }
+                        TextButton(onClick = { showCommandPalette = false; onClose() }) {
+                            Text("Close current file          Ctrl+W")
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showCommandPalette = false }) { Text("Close") }
+                },
             )
         }
         if (showFindReplace) {
@@ -1681,7 +2174,19 @@ private fun EditorSurface(
                     contentDescription = "Code editor text"
                     setTextSize(13f)
                     setLineNumberEnabled(true)
-                    setEditorLanguage(StudioCodeLanguage(StudioFileLanguage.fromFileName(fileName)))
+                    setDiagnosticIndicatorStyle(DiagnosticIndicatorStyle.WAVY_LINE)
+                    setEditorLanguage(
+                        StudioCodeLanguage(
+                            StudioFileLanguage.fromFileName(fileName),
+                            fileName,
+                            symbolIndex = symbolIndexRef,
+                        ),
+                    )
+                    getComponent(io.github.rosemoe.sora.widget.component.EditorAutoCompletion::class.java)
+                        .apply {
+                            setEnabled(true)
+                            setMaxHeight((160 * resources.displayMetrics.density).toInt())
+                        }
                     setOnKeyListener { _, keyCode, keyEvent ->
                         if (keyEvent.action != KeyEvent.ACTION_DOWN || !keyEvent.isCtrlPressed) {
                             false
@@ -1710,10 +2215,115 @@ private fun EditorSurface(
             update = { current ->
                 if (current.colorScheme !== editorScheme) current.setColorScheme(editorScheme)
                 if (current.text.toString() != value) current.setText(value)
+                if (lastDiagnosticSource != value || lastRenderedDiagnostics != diagnostics) {
+                    applyEditorDiagnostics(
+                        current,
+                        fileName,
+                        diagnostics,
+                        decoratedDiagnosticLines,
+                        darkTheme,
+                    )
+                    lastDiagnosticSource = value
+                    lastRenderedDiagnostics = diagnostics
+                }
                 editor = current
             },
         )
+        symbolHelp?.let { documentation ->
+            AlertDialog(
+                onDismissRequest = { symbolHelp = null },
+                title = { Text(documentation.name) },
+                text = {
+                    Column {
+                        Text(documentation.signature, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "${documentation.file}:${documentation.line}",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        SelectionContainer { Text(documentation.description) }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { symbolHelp = null }) { Text("Close") }
+                },
+            )
+        }
     }
+}
+
+private fun applyEditorDiagnostics(
+    editor: CodeEditor,
+    activeFile: String,
+    diagnostics: List<ProjectDiagnostic>,
+    decoratedLines: MutableSet<Int>,
+    darkTheme: Boolean,
+) {
+    val content = editor.text
+    val decorations = editorDiagnosticDecorations(activeFile, content.toString(), diagnostics)
+    val regions = decorations.mapNotNull { decoration ->
+        val line = decoration.lineIndex
+        val lineText = content.getLineString(line)
+        val column = decoration.columnIndex.coerceIn(0, lineText.length)
+        val start = content.getCharIndex(line, column)
+        val end = (start + 1).coerceAtMost(content.length)
+        if (end <= start) return@mapNotNull null
+        val severity = when (decoration.severity) {
+            ProjectDiagnostic.Severity.ERROR -> DiagnosticRegion.SEVERITY_ERROR
+            ProjectDiagnostic.Severity.WARNING -> DiagnosticRegion.SEVERITY_WARNING
+            ProjectDiagnostic.Severity.INFO -> DiagnosticRegion.SEVERITY_TYPO
+        }
+        DiagnosticRegion(start, end, severity).apply {
+            detail = DiagnosticDetail(
+                decoration.message,
+                decoration.message,
+                emptyList(),
+                decoration.code,
+            )
+        }
+    }
+    editor.setDiagnostics(DiagnosticsContainer().apply { addDiagnostics(regions) })
+
+    val styles: Styles = editor.styles ?: return
+    val lineSeverities = decorations
+        .groupBy { it.lineIndex }
+        .mapValues { (_, findings) ->
+            findings.maxBy { finding ->
+                when (finding.severity) {
+                    ProjectDiagnostic.Severity.ERROR -> 3
+                    ProjectDiagnostic.Severity.WARNING -> 2
+                    ProjectDiagnostic.Severity.INFO -> 1
+                }
+            }.severity
+        }
+    (decoratedLines + lineSeverities.keys).forEach { line ->
+        styles.eraseLineStyle(line, LineBackground::class.java)
+        styles.eraseLineStyle(line, LineGutterBackground::class.java)
+    }
+    decoratedLines.clear()
+    lineSeverities.forEach { (line, severity) ->
+        val rgb = when (severity) {
+            ProjectDiagnostic.Severity.ERROR -> android.graphics.Color.rgb(225, 65, 75)
+            ProjectDiagnostic.Severity.WARNING -> android.graphics.Color.rgb(230, 160, 45)
+            ProjectDiagnostic.Severity.INFO -> android.graphics.Color.rgb(70, 135, 220)
+        }
+        val backgroundAlpha = if (darkTheme) 34 else 22
+        val red = android.graphics.Color.red(rgb)
+        val green = android.graphics.Color.green(rgb)
+        val blue = android.graphics.Color.blue(rgb)
+        styles.addLineStyle(
+            LineBackground(
+                line,
+                ConstColor(android.graphics.Color.argb(backgroundAlpha, red, green, blue)),
+            ),
+        )
+        styles.addLineStyle(
+            LineGutterBackground(line, ConstColor(android.graphics.Color.argb(90, red, green, blue))),
+        )
+        decoratedLines += line
+    }
+    editor.setStyles(styles)
 }
 
 private fun studioEditorColorScheme(darkTheme: Boolean): EditorColorScheme {
@@ -1845,6 +2455,17 @@ private fun BottomPanel(
     onSelect: (String) -> Unit,
     onHide: () -> Unit,
     onClearOutput: () -> Unit,
+    diagnostics: List<ProjectDiagnostic> = emptyList(),
+    onDiagnosticClick: (ProjectDiagnostic) -> Unit = {},
+    onApplyQuickFix: (ProjectDiagnostic) -> Unit = {},
+    references: List<SymbolReference> = emptyList(),
+    referenceSymbol: String? = null,
+    referencesLoading: Boolean = false,
+    referencesTruncated: Boolean = false,
+    symbolIndexLoading: Boolean = false,
+    symbolIndexError: String? = null,
+    symbolIndexTruncated: Boolean = false,
+    onReferenceClick: (SymbolReference) -> Unit = {},
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().height(height),
@@ -1855,7 +2476,7 @@ private fun BottomPanel(
                 modifier = Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                listOf("Terminal", "Problems", "Output", "Debug Console").forEach { label ->
+                listOf("Terminal", "Problems", "References", "Output", "Debug Console").forEach { label ->
                     TextButton(onClick = { onSelect(label) }) {
                         Text(label, fontWeight = if (selected == label) FontWeight.Bold else FontWeight.Normal)
                     }
@@ -1893,7 +2514,113 @@ private fun BottomPanel(
                         }
                     }
                 }
-                "Problems" -> MessageState("No diagnostics provider is connected.")
+                "Problems" -> {
+                    if (diagnostics.isEmpty()) {
+                        MessageState("No problems found in the currently open files.")
+                    } else {
+                        Column(
+                            Modifier.fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                "${diagnostics.count { it.severity == ProjectDiagnostic.Severity.ERROR }} errors, " +
+                                    "${diagnostics.count { it.severity == ProjectDiagnostic.Severity.WARNING }} warnings, " +
+                                    "${diagnostics.count { it.severity == ProjectDiagnostic.Severity.INFO }} info",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                            diagnostics.forEach { finding ->
+                                val item = finding.toProblemDiagnosticItem()
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TextButton(
+                                        onClick = { onDiagnosticClick(finding) },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Column(Modifier.fillMaxWidth()) {
+                                        Text(
+                                            "${item.severity.name}  ${item.location}",
+                                            color = when (item.severity) {
+                                                ProjectDiagnostic.Severity.ERROR -> MaterialTheme.colorScheme.error
+                                                ProjectDiagnostic.Severity.WARNING -> MaterialTheme.colorScheme.tertiary
+                                                ProjectDiagnostic.Severity.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                        Text(
+                                            "${item.message} · ${finding.code}",
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                    }
+                                    finding.quickFix?.let { fix ->
+                                        TextButton(onClick = { onApplyQuickFix(finding) }) {
+                                            Text("Fix")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                "References" -> {
+                    Column(
+                        Modifier.fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            referenceSymbol?.let { "References for $it" } ?: "Choose a symbol in the editor.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        when {
+                            symbolIndexError != null -> MessageState(symbolIndexError)
+                            symbolIndexLoading || referencesLoading -> MessageState("Indexing project symbols…")
+                            referenceSymbol == null -> MessageState("Use Find References in the editor toolbar.")
+                            references.isEmpty() -> MessageState("No references found for $referenceSymbol.")
+                            else -> references.forEach { reference ->
+                                TextButton(
+                                    onClick = { onReferenceClick(reference) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Text(
+                                            "${reference.file}:${reference.line}:${reference.column}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                        Text(
+                                            reference.preview,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (symbolIndexTruncated) {
+                            Text(
+                                "Index is partial: project indexing limits were reached.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                        if (referencesTruncated) {
+                            Text(
+                                "Showing the first 500 matches.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                    }
+                }
                 "Output" -> MessageState("No output provider is connected.")
                 else -> MessageState("A debug runtime is not configured.")
             }

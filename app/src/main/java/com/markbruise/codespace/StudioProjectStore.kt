@@ -37,6 +37,15 @@ data class ProjectSearchSnapshot(
     val truncated: Boolean,
 )
 
+data class ProjectTextSnapshot(
+    val sources: Map<String, String>,
+    val truncated: Boolean,
+)
+
+internal const val MAX_PROJECT_INTELLIGENCE_FILES = 200
+internal const val MAX_PROJECT_INTELLIGENCE_FILE_BYTES = 512 * 1024L
+internal const val MAX_PROJECT_INTELLIGENCE_TOTAL_BYTES = 8 * 1024 * 1024L
+
 data class PreviewAsset(
     val mimeType: String,
     val bytes: ByteArray,
@@ -450,6 +459,27 @@ class StudioProjectStore(
 
     @Throws(IOException::class)
     fun listDirectories(): List<String> = listPaths { it.isDirectory }
+
+    @Throws(IOException::class)
+    fun readProjectTextSnapshot(): ProjectTextSnapshot {
+        val paths = listFiles()
+        val sources = linkedMapOf<String, String>()
+        var totalBytes = 0L
+        var truncated = paths.size > MAX_PROJECT_INTELLIGENCE_FILES
+        for (path in paths.take(MAX_PROJECT_INTELLIGENCE_FILES)) {
+            val file = resolveProjectPath(path)
+            val length = file.length()
+            if (length > MAX_PROJECT_INTELLIGENCE_FILE_BYTES ||
+                totalBytes + length > MAX_PROJECT_INTELLIGENCE_TOTAL_BYTES
+            ) {
+                truncated = true
+                continue
+            }
+            sources[path] = readEditorText(file, path)
+            totalBytes += length
+        }
+        return ProjectTextSnapshot(sources, truncated)
+    }
 
     @Throws(IOException::class)
     fun searchFiles(query: String): ProjectSearchSnapshot {
