@@ -7,9 +7,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.ByteArrayOutputStream
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -180,13 +177,7 @@ class StudioProjectStore(
             files.forEach { (path, contents) ->
                 writeAtomically(resolveUnder(staging, path), contents)
             }
-            try {
-                Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                if (!staging.renameTo(destination)) {
-                    throw IOException("Could not finalize the generated project files.")
-                }
-            }
+            PlatformFileOperations.move(staging, destination)
         } catch (error: Exception) {
             if (!deleteRecursively(staging)) {
                 error.addSuppressed(IOException("Could not remove the incomplete generated files."))
@@ -277,13 +268,7 @@ class StudioProjectStore(
                 throw IOException("The selected archive contains no project files.")
             }
             writeAtomically(File(staging, PROJECT_MARKER), "imported")
-            try {
-                Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                if (!staging.renameTo(destination)) {
-                    throw IOException("Could not finalize the imported project.")
-                }
-            }
+            PlatformFileOperations.move(staging, destination)
         } catch (error: Exception) {
             if (!deleteRecursively(staging)) {
                 error.addSuppressed(IOException("Could not remove the incomplete imported project."))
@@ -350,13 +335,7 @@ class StudioProjectStore(
         ) {
             throw IOException("The cloned project could not be safely finalized.")
         }
-        try {
-            Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: AtomicMoveNotSupportedException) {
-            if (!staging.renameTo(destination)) {
-                throw IOException("Could not finalize the cloned project.")
-            }
-        }
+        PlatformFileOperations.move(staging, destination)
         openProject(name)
     }
 
@@ -401,7 +380,7 @@ class StudioProjectStore(
             children
                 .filter {
                     it.isDirectory && !it.name.startsWith(".") &&
-                        !Files.isSymbolicLink(it.toPath())
+                        !PlatformFileOperations.isSymbolicLink(it)
                 }
                 .forEach { child ->
                     val childPath = if (relativePath.isEmpty()) child.name else "$relativePath/${child.name}"
@@ -414,7 +393,7 @@ class StudioProjectStore(
         topLevelDirectories
             .filter {
                 it.isDirectory && !it.name.startsWith(".") &&
-                    !Files.isSymbolicLink(it.toPath())
+                    !PlatformFileOperations.isSymbolicLink(it)
             }
             .forEach { directory ->
                 visit(directory, directory.name, isTopLevel = true)
@@ -423,14 +402,14 @@ class StudioProjectStore(
     }
 
     private fun isProjectDirectory(directory: File, isTopLevel: Boolean): Boolean {
-        if (!directory.isDirectory || Files.isSymbolicLink(directory.toPath())) return false
+        if (!directory.isDirectory || PlatformFileOperations.isSymbolicLink(directory)) return false
         if (File(directory, PROJECT_MARKER).isFile) return true
         if (!isTopLevel) return false
 
         val children = directory.listFiles() ?: return false
         return children.any { !it.name.startsWith(".") && it.isFile } ||
             children.any {
-                it.name == ".git" && it.isDirectory && !Files.isSymbolicLink(it.toPath())
+                it.name == ".git" && it.isDirectory && !PlatformFileOperations.isSymbolicLink(it)
             }
     }
 
@@ -623,11 +602,7 @@ class StudioProjectStore(
             throw IOException("The destination folder does not exist.")
         }
         try {
-            Files.move(source.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: AtomicMoveNotSupportedException) {
-            if (!source.renameTo(destination)) {
-                throw IOException("Could not move $sourcePath.")
-            }
+            PlatformFileOperations.move(source, destination)
         } catch (error: IOException) {
             throw IOException("Could not move $sourcePath.", error)
         }
@@ -694,7 +669,7 @@ class StudioProjectStore(
             val children = directory.listFiles()
                 ?: throw IOException("Could not read project folder ${directory.name}.")
             for (child in children) {
-                if (Files.isSymbolicLink(child.toPath())) continue
+                if (PlatformFileOperations.isSymbolicLink(child)) continue
                 if (child.name == ".recovery" || child.name == ".git" ||
                     child.name.matches(GENERATED_STAGING_NAME) ||
                     child.name == PROJECT_MARKER || isAtomicWriteArtifact(child.name)
@@ -720,7 +695,7 @@ class StudioProjectStore(
     }
 
     private fun filesUnder(item: File): List<String> {
-        if (Files.isSymbolicLink(item.toPath())) {
+        if (PlatformFileOperations.isSymbolicLink(item)) {
             throw IOException("Symbolic links are not supported in project file operations.")
         }
         if (item.isFile) return listOf(item.relativeTo(projectDirectory).invariantSeparatorsPath)
@@ -832,18 +807,7 @@ class StudioProjectStore(
                 throw IOException("Could not preserve ${target.name} before saving.")
             }
             try {
-                Files.move(
-                    temporary.toPath(),
-                    target.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(
-                    temporary.toPath(),
-                    target.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
+                PlatformFileOperations.move(temporary, target, replaceExisting = true)
             }
             if (backup.exists() && !backup.delete()) {
                 throw IOException("Saved ${target.name}, but could not remove its recovery copy.")
@@ -865,7 +829,7 @@ class StudioProjectStore(
         val children = directory.listFiles()
             ?: throw IOException("Could not inspect interrupted saves in ${directory.name}.")
         for (child in children) {
-            if (Files.isSymbolicLink(child.toPath())) continue
+            if (PlatformFileOperations.isSymbolicLink(child)) continue
             if (child.isDirectory && child.name.matches(GENERATED_STAGING_NAME)) {
                 if (!deleteRecursively(child)) {
                     throw IOException("Could not remove interrupted AI-generated project files.")
@@ -912,7 +876,7 @@ class StudioProjectStore(
         name.matches(Regex("""^\..+\.[0-9a-fA-F-]{36}\.(tmp|bak)$"""))
 
     private fun deleteRecursively(file: File): Boolean {
-        if (Files.isSymbolicLink(file.toPath())) return file.delete()
+        if (PlatformFileOperations.isSymbolicLink(file)) return file.delete()
         if (file.isDirectory) {
             val children = file.listFiles() ?: return false
             for (child in children) {
