@@ -33,8 +33,9 @@ interface SecretStore {
 }
 
 class AndroidKeystoreSecretStore(context: Context) : SecretStore {
+    private val appContext = context.applicationContext
     private val preferences =
-        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
     override fun get(name: String): String? {
         validateName(name)
@@ -134,7 +135,7 @@ class AndroidKeystoreSecretStore(context: Context) : SecretStore {
         if (!keyStore.containsAlias(LEGACY_RSA_ALIAS)) {
             val start = Calendar.getInstance()
             val end = Calendar.getInstance().apply { add(Calendar.YEAR, 25) }
-            val specification = KeyPairGeneratorSpec.Builder(context)
+            val specification = KeyPairGeneratorSpec.Builder(appContext)
                 .setAlias(LEGACY_RSA_ALIAS)
                 .setSubject(X500Principal("CN=M-B CodeSpace credential wrapping"))
                 .setSerialNumber(BigInteger.ONE)
