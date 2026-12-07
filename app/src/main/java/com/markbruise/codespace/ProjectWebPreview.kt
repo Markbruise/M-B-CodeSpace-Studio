@@ -2,6 +2,7 @@ package com.markbruise.codespace
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.ConsoleMessage
@@ -125,7 +126,9 @@ fun ProjectWebPreview(
                             javaScriptCanOpenWindowsAutomatically = false
                             setSupportMultipleWindows(false)
                             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            safeBrowsingEnabled = true
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                safeBrowsingEnabled = true
+                            }
                             blockNetworkLoads = true
                         }
                         webViewClient = object : WebViewClient() {
@@ -216,24 +219,26 @@ fun ProjectWebPreview(
                                 return true
                             }
                         }
-                        setWebViewRenderProcessClient(
-                            object : WebViewRenderProcessClient() {
-                                override fun onRenderProcessUnresponsive(
-                                    view: WebView,
-                                    renderer: WebViewRenderProcess?,
-                                ) {
-                                    mainThread.post {
-                                        status = "Preview stopped: the WebView renderer became unresponsive."
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            setWebViewRenderProcessClient(
+                                object : WebViewRenderProcessClient() {
+                                    override fun onRenderProcessUnresponsive(
+                                        view: WebView,
+                                        renderer: WebViewRenderProcess?,
+                                    ) {
+                                        mainThread.post {
+                                            status = "Preview stopped: the WebView renderer became unresponsive."
+                                        }
+                                        renderer?.terminate()
                                     }
-                                    renderer?.terminate()
-                                }
 
-                                override fun onRenderProcessResponsive(
-                                    view: WebView,
-                                    renderer: WebViewRenderProcess?,
-                                ) = Unit
-                            },
-                        )
+                                    override fun onRenderProcessResponsive(
+                                        view: WebView,
+                                        renderer: WebViewRenderProcess?,
+                                    ) = Unit
+                                },
+                            )
+                        }
                         webViewRef.set(this)
                     }
                 },
