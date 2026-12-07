@@ -806,9 +806,7 @@ class StudioProjectStore(
             if (target.isFile && !target.copyTo(backup, overwrite = false).exists()) {
                 throw IOException("Could not preserve ${target.name} before saving.")
             }
-            try {
-                PlatformFileOperations.move(temporary, target, replaceExisting = true)
-            }
+            PlatformFileOperations.move(temporary, target, replaceExisting = true)
             if (backup.exists() && !backup.delete()) {
                 throw IOException("Saved ${target.name}, but could not remove its recovery copy.")
             }
