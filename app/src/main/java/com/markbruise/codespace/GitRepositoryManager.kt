@@ -5,8 +5,6 @@ import java.io.File
 import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
-import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.util.Date
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.api.errors.GitAPIException
@@ -346,25 +344,32 @@ class GitRepositoryManager(private val store: StudioProjectStore) {
     }
 
     private fun rejectSymlinks(directory: File) {
-        val root = directory.toPath()
-        Files.walk(root).use { paths ->
-            if (paths.anyMatch { Files.isSymbolicLink(it) }) {
+        fun visit(current: File) {
+            if (PlatformFileOperations.isSymbolicLink(current)) {
                 throw IOException("Repositories containing symbolic links are not supported.")
             }
+            if (!current.isDirectory) return
+            val children = current.listFiles()
+                ?: throw IOException("Could not inspect the cloned repository.")
+            children.forEach(::visit)
         }
+        visit(directory)
     }
 
     private fun directorySize(directory: File): Long {
         var total = 0L
-        Files.walk(directory.toPath()).use { paths ->
-            val iterator = paths.iterator()
-            while (iterator.hasNext()) {
-                val path = iterator.next()
-                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue
-                total += Files.size(path)
-                if (total > MAX_CLONE_DISK_BYTES) return total
+        fun visit(current: File) {
+            if (PlatformFileOperations.isSymbolicLink(current)) return
+            if (current.isFile) {
+                total += current.length()
+                return
             }
+            if (!current.isDirectory) return
+            val children = current.listFiles()
+                ?: throw IOException("Could not inspect the cloned repository size.")
+            children.forEach(::visit)
         }
+        visit(directory)
         return total
     }
 
