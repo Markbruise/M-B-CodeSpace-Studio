@@ -51,4 +51,7 @@ jobs:
             adb shell am start -W -n com.markbruise.codespace/.MainActivity
             sleep 12
             adb shell pidof com.markbruise.codespace
-            adb logcat -d -t 1500 | grep -E "FATAL EXCEPTION|AndroidRuntime" && exit 1 || true
+            if adb logcat -d -t 1500 | grep -E "FATAL EXCEPTION|AndroidRuntime"; then
+              echo "Application crashed during startup."
+              exit 1
+            fi
