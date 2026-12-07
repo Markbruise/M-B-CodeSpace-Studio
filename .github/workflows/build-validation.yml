@@ -36,4 +36,4 @@ jobs:
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Validate project
-        run: ./gradlew --no-daemon check lintDebug assembleDebug
+        run: ./gradlew --no-daemon check lintDebug compileDebugAndroidTestSources assembleDebug
