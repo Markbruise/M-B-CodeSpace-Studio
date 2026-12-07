@@ -319,7 +319,8 @@ class StudioProjectStore(
     fun openProject(name: String) {
         validateProjectLocation(name)
         val directory = resolveUnder(projectRoot, name)
-        if (!directory.isDirectory) {
+        val isTopLevelProject = '/' !in name
+        if (!isProjectDirectory(directory, isTopLevelProject)) {
             throw IOException("Project $name is not available.")
         }
         preferences.edit().putString(KEY_ACTIVE_PROJECT, name).apply()
@@ -389,31 +390,48 @@ class StudioProjectStore(
             throw IOException("The local projects directory is unavailable.")
         }
         val projects = mutableSetOf<String>()
-        fun visit(directory: File) {
+
+        fun visit(directory: File, relativePath: String, isTopLevel: Boolean) {
+            if (isProjectDirectory(directory, isTopLevel)) {
+                projects += relativePath
+                return
+            }
             val children = directory.listFiles()
                 ?: throw IOException("Could not read the local project list.")
-            if (directory != projectRoot && children.any { it.name == PROJECT_MARKER }) {
-                projects += directory.relativeTo(projectRoot).invariantSeparatorsPath
-            }
-            for (child in children) {
-                if (child.isDirectory && !child.name.startsWith(".") &&
-                    !Files.isSymbolicLink(child.toPath())
-                ) {
-                    if (directory == projectRoot) projects += child.name
-                    visit(child)
+            children
+                .filter {
+                    it.isDirectory && !it.name.startsWith(".") &&
+                        !Files.isSymbolicLink(it.toPath())
                 }
-            }
+                .forEach { child ->
+                    val childPath = if (relativePath.isEmpty()) child.name else "$relativePath/${child.name}"
+                    visit(child, childPath, isTopLevel = false)
+                }
         }
-        visit(projectRoot)
-        val markedPaths = projects.toList()
-        projectRoot.listFiles()
-            ?.filter { it.isDirectory && !it.name.startsWith(".") && !Files.isSymbolicLink(it.toPath()) }
-            ?.forEach { directory ->
-                if (markedPaths.none { it.startsWith(directory.name + "/") }) {
-                    projects += directory.name
-                }
+
+        val topLevelDirectories = projectRoot.listFiles()
+            ?: throw IOException("Could not read the local project list.")
+        topLevelDirectories
+            .filter {
+                it.isDirectory && !it.name.startsWith(".") &&
+                    !Files.isSymbolicLink(it.toPath())
+            }
+            .forEach { directory ->
+                visit(directory, directory.name, isTopLevel = true)
             }
         return projects.sorted()
+    }
+
+    private fun isProjectDirectory(directory: File, isTopLevel: Boolean): Boolean {
+        if (!directory.isDirectory || Files.isSymbolicLink(directory.toPath())) return false
+        if (File(directory, PROJECT_MARKER).isFile) return true
+        if (!isTopLevel) return false
+
+        val children = directory.listFiles() ?: return false
+        return children.any { !it.name.startsWith(".") && it.isFile } ||
+            children.any {
+                it.name == ".git" && it.isDirectory && !Files.isSymbolicLink(it.toPath())
+            }
     }
 
     fun activeProject(): String =
