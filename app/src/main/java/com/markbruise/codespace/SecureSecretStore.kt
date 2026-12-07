@@ -133,8 +133,9 @@ class AndroidKeystoreSecretStore(context: Context) : SecretStore {
         }
 
         if (!keyStore.containsAlias(LEGACY_RSA_ALIAS)) {
-            val start = Calendar.getInstance()
-            val end = Calendar.getInstance().apply { add(Calendar.YEAR, 25) }
+            val start = java.util.Calendar.getInstance()
+            val end = java.util.Calendar.getInstance()
+            end.add(java.util.Calendar.YEAR, 25)
             val specification = KeyPairGeneratorSpec.Builder(appContext)
                 .setAlias(LEGACY_RSA_ALIAS)
                 .setSubject(X500Principal("CN=M-B CodeSpace credential wrapping"))
