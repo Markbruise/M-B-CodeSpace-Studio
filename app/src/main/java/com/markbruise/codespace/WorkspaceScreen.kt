@@ -94,6 +94,7 @@ fun WorkspaceScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val memoryProfile = remember(context) { DevicePerformanceProfile.detect(context) }
     val storageMutex = remember { Mutex() }
     val files = remember { mutableStateListOf<String>() }
     val directories = remember { mutableStateListOf<String>() }
@@ -554,6 +555,36 @@ fun WorkspaceScreen(
             )
 
         Column(Modifier.fillMaxSize()) {
+            if (!memoryProfile.meetsRecommendedMemory) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                ) {
+                    Text(
+                        "Low-memory mode: 1.5 GB RAM is recommended. Preview and background work are limited on this device.",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else if (memoryProfile.useLightweightMode) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                ) {
+                    Text(
+                        "Low available memory: close other apps for smoother editing and preview.",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
             WorkspaceTopBar(
                 projectName = projectName,
                 activeFile = activeFile,
