@@ -1,17 +1,25 @@
 package com.markbruise.codespace
 
 import android.content.Context
+import android.os.Build
+import android.security.KeyPairGeneratorSpec
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.io.IOException
+import java.math.BigInteger
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.KeyPairGenerator
+import java.security.PrivateKey
+import java.util.Calendar
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import javax.security.auth.x500.X500Principal
 
 interface SecretStore {
     @Throws(IOException::class)
@@ -78,6 +86,15 @@ class AndroidKeystoreSecretStore(context: Context) : SecretStore {
     }
 
     private fun loadOrCreateKey(): SecretKey {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            loadOrCreateAndroidKeyStoreAesKey()
+        } else {
+            loadOrCreateWrappedAesKey()
+        }
+    }
+
+    @Suppress("NewApi")
+    private fun loadOrCreateAndroidKeyStoreAesKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE)
         keyStore.load(null)
         (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
@@ -96,6 +113,55 @@ class AndroidKeystoreSecretStore(context: Context) : SecretStore {
         return keyGenerator.generateKey()
     }
 
+    /**
+     * Android 5.x has Android Keystore RSA support but not the API 23 symmetric-key API.
+     * Generate an AES data key in memory and wrap it with a non-exportable Keystore RSA key.
+     */
+    @Suppress("DEPRECATION")
+    private fun loadOrCreateWrappedAesKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE)
+        keyStore.load(null)
+        val wrapped = preferences.getString(LEGACY_WRAPPED_KEY, null)
+        if (wrapped != null) {
+            val privateKey = keyStore.getKey(LEGACY_RSA_ALIAS, null) as? PrivateKey
+                ?: throw GeneralSecurityException("The protected credential key is unavailable.")
+            val unwrap = Cipher.getInstance(RSA_TRANSFORMATION)
+            unwrap.init(Cipher.DECRYPT_MODE, privateKey)
+            val keyBytes = unwrap.doFinal(Base64.decode(wrapped, Base64.NO_WRAP))
+            return SecretKeySpec(keyBytes, "AES")
+        }
+
+        if (!keyStore.containsAlias(LEGACY_RSA_ALIAS)) {
+            val start = Calendar.getInstance()
+            val end = Calendar.getInstance().apply { add(Calendar.YEAR, 25) }
+            val specification = KeyPairGeneratorSpec.Builder(context)
+                .setAlias(LEGACY_RSA_ALIAS)
+                .setSubject(X500Principal("CN=M-B CodeSpace credential wrapping"))
+                .setSerialNumber(BigInteger.ONE)
+                .setStartDate(start.time)
+                .setEndDate(end.time)
+                .setKeySize(2048)
+                .build()
+            val generator = KeyPairGenerator.getInstance("RSA", ANDROID_KEY_STORE)
+            generator.initialize(specification)
+            generator.generateKeyPair()
+            keyStore.load(null)
+        }
+
+        val aesGenerator = KeyGenerator.getInstance("AES")
+        aesGenerator.init(256)
+        val generated = aesGenerator.generateKey()
+        val publicKey = keyStore.getCertificate(LEGACY_RSA_ALIAS)?.publicKey
+            ?: throw GeneralSecurityException("Could not load the protected credential key.")
+        val wrap = Cipher.getInstance(RSA_TRANSFORMATION)
+        wrap.init(Cipher.ENCRYPT_MODE, publicKey)
+        val encryptedKey = Base64.encodeToString(wrap.doFinal(generated.encoded), Base64.NO_WRAP)
+        if (!preferences.edit().putString(LEGACY_WRAPPED_KEY, encryptedKey).commit()) {
+            throw GeneralSecurityException("Could not persist the protected credential key.")
+        }
+        return generated
+    }
+
     private fun storageKey(name: String): String = "$CREDENTIAL_PREFIX$name"
 
     private fun validateName(name: String) {
@@ -108,6 +174,9 @@ class AndroidKeystoreSecretStore(context: Context) : SecretStore {
         const val PREFERENCES_NAME = "secure_credentials"
         const val ANDROID_KEY_STORE = "AndroidKeyStore"
         const val KEY_ALIAS = "codespace.provider.credentials.v1"
+        const val LEGACY_RSA_ALIAS = "codespace.provider.credentials.legacy.rsa"
+        const val LEGACY_WRAPPED_KEY = "wrapped_legacy_aes_key"
+        const val RSA_TRANSFORMATION = "RSA/ECB/PKCS1Padding"
         const val CREDENTIAL_PREFIX = "encrypted."
         const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_LENGTH = 12
