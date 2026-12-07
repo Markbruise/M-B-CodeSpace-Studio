@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import android.webkit.WebViewRenderProcess
@@ -49,12 +50,21 @@ fun ProjectWebPreview(
     reloadKey: Int,
     onConsoleOutput: (ExecutionOutput) -> Unit,
 ) {
+    val context = LocalContext.current
     val engine = remember(store) { WebPreviewEngine(store) }
+    val performanceProfile = remember(projectName, entryPoint) {
+        DevicePerformanceProfile.detect(context)
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     val outputCallback by rememberUpdatedState(onConsoleOutput)
     val webViewRef = remember { AtomicReference<WebView?>(null) }
     val documentRef = remember { AtomicReference<WebPreviewDocument?>(null) }
-    val resourceBudget = remember(projectName, entryPoint) { PreviewResourceBudget() }
+    val resourceBudget = remember(projectName, entryPoint) {
+        PreviewResourceBudget(
+            maximumRequests = performanceProfile.maximumPreviewRequests,
+            maximumBytes = performanceProfile.maximumPreviewBytes,
+        )
+    }
     var status by remember(projectName, entryPoint) { mutableStateOf("Preview not started.") }
     var document by remember(projectName, entryPoint, reloadKey) {
         mutableStateOf<WebPreviewDocument?>(null)
@@ -106,7 +116,11 @@ fun ProjectWebPreview(
 
     Column(Modifier.fillMaxSize()) {
         Text(
-            status,
+            if (performanceProfile.useLightweightMode) {
+                "Lightweight preview mode · device has limited available memory"
+            } else {
+                status
+            },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
             style = MaterialTheme.typography.labelSmall,
         )
@@ -273,19 +287,22 @@ fun ProjectWebPreview(
     }
 }
 
-private class PreviewResourceBudget {
+private class PreviewResourceBudget(
+    private val maximumRequests: Int = MAX_PREVIEW_RESOURCE_REQUESTS,
+    private val maximumBytes: Long = MAX_PREVIEW_RESOURCE_BYTES,
+) {
     private var requestCount = 0
     private var bytesRead = 0L
 
     @Synchronized
     fun read(load: () -> PreviewAsset?): PreviewAsset? {
-        if (requestCount >= MAX_PREVIEW_RESOURCE_REQUESTS) {
+        if (requestCount >= maximumRequests) {
             throw IOException("The preview exceeded its resource request limit.")
         }
         requestCount++
         val asset = load() ?: return null
         bytesRead += asset.bytes.size
-        if (bytesRead > MAX_PREVIEW_RESOURCE_BYTES) {
+        if (bytesRead > maximumBytes) {
             throw IOException("The preview exceeded its resource size limit.")
         }
         return asset
