@@ -1,63 +1,59 @@
 name: Unit Tests
 
 on:
-pull_request:
-push:
-branches: [main]
-workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
-contents: read
+  contents: read
 
 concurrency:
-group: unit-tests-${{ github.ref }}
-cancel-in-progress: true
+  group: unit-tests-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-unit-tests:
-name: Run Android Unit Tests
-runs-on: ubuntu-latest
-timeout-minutes: 60
+  unit-tests:
+    name: Run Android unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
 
-steps:
-  - name: Checkout repository
-    uses: actions/checkout@v6
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-  - name: Setup Java 17
-    uses: actions/setup-java@v6
-    with:
-      distribution: temurin
-      java-version: "17"
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
 
-  - name: Setup Gradle
-    uses: gradle/actions/setup-gradle@v6
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
 
-  - name: Setup Android SDK
-    uses: android-actions/setup-android@v4
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
 
-  - name: Install Android SDK packages
-    run: |
-      sdkmanager "platform-tools" \
-        "platforms;android-36" \
-        "build-tools;36.0.0"
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platforms;android-36" \
+            "build-tools;36.0.0"
 
-  - name: Verify Gradle
-    run: ./gradlew --version
+      - name: Run unit tests
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon testDebugUnitTest --stacktrace
 
-  - name: Run unit tests with diagnostics
-    run: |
-      chmod +x ./gradlew
-      ./gradlew --no-daemon testDebugUnitTest \
-        --stacktrace \
-        --continue
-
-  - name: Upload unit test reports
-    if: always()
-    uses: actions/upload-artifact@v4
-    with:
-      name: unit-test-diagnostics
-      path: |
-        **/build/reports/tests/**
-        **/build/test-results/**
-      if-no-files-found: ignore
-      retention-days: 14
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-diagnostics
+          path: |
+            **/build/reports/tests/**
+            **/build/test-results/**
+          if-no-files-found: ignore
+          retention-days: 14
