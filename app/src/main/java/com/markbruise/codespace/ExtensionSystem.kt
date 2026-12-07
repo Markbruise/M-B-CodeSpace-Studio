@@ -11,9 +11,6 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URL
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipInputStream
@@ -1012,16 +1009,7 @@ private fun writeJsonAtomically(file: File, json: JSONObject) {
             output.write(json.toString().toByteArray(Charsets.UTF_8))
             output.fd.sync()
         }
-        try {
-            Files.move(
-                temporary.toPath(),
-                file.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING,
-            )
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
+        PlatformFileOperations.move(temporary, file, replaceExisting = true)
     } catch (error: IOException) {
         operationError = error
         throw error
