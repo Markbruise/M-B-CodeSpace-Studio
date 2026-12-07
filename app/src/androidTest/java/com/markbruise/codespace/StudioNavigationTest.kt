@@ -177,6 +177,36 @@ class StudioNavigationTest {
     }
 
     @Test
+    fun nestedProjectContainersAreNotListedOrOpenedAsProjects() {
+        val store = (composeRule.activity.application as StudioApplication).projectStore
+        val originalProject = store.activeProject()
+        val container = "project-group-${System.currentTimeMillis()}"
+        val firstProject = "$container/first"
+        val secondProject = "$container/second"
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val containerDirectory = File(context.filesDir, "projects/$container")
+        try {
+            store.createProject("first", container, "empty", "Other")
+            store.createProject("second", container, "empty", "Other")
+
+            val projects = store.projectNames()
+            assertTrue(firstProject in projects)
+            assertTrue(secondProject in projects)
+            assertTrue(container !in projects)
+            assertThrows(IOException::class.java) { store.openProject(container) }
+
+            store.openProject(firstProject)
+            assertEquals(firstProject, store.activeProject())
+        } finally {
+            store.openProject(originalProject)
+            assertTrue(
+                "The isolated nested project group must be removable.",
+                !containerDirectory.exists() || containerDirectory.deleteRecursively(),
+            )
+        }
+    }
+
+    @Test
     fun builtInTemplatesCreateRealStructuresAtSelectedLocations() {
         val store = (composeRule.activity.application as StudioApplication).projectStore
         val context = InstrumentationRegistry.getInstrumentation().targetContext
