@@ -6,6 +6,8 @@ import java.io.File
 import java.io.IOException
 
 class StudioApplication : Application() {
+    lateinit var performanceProfile: DevicePerformanceProfile
+        private set
     lateinit var settingsRepository: SettingsRepository
         private set
     lateinit var projectStore: StudioProjectStore
@@ -21,6 +23,7 @@ class StudioApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        performanceProfile = DevicePerformanceProfile.detect(this)
         projectStore = StudioProjectStore(this)
         val gitHubApi = GitHubApiClient()
         val secretStore = AndroidKeystoreSecretStore(this)
