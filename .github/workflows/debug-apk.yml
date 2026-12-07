@@ -1,55 +1,55 @@
 name: Debug APK Build
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
+pull_request:
+push:
+branches:
+- main
+workflow_dispatch:
 
 permissions:
-  contents: read
+contents: read
 
 jobs:
-  build:
-    name: Build Android Debug APK
-    runs-on: ubuntu-latest
+build:
+name: Build Android APK
+runs-on: ubuntu-latest
+timeout-minutes: 60
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+steps:
+  - name: Checkout repository
+    uses: actions/checkout@v6
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+  - name: Setup Java 17
+    uses: actions/setup-java@v6
+    with:
+      distribution: temurin
+      java-version: '17'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+  - name: Setup Android SDK
+    uses: android-actions/setup-android@v4
+    with:
+      packages: platform-tools
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
+  - name: Install Android SDK packages
+    run: |
+      sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Install Android SDK packages
-        run: |
-          sdkmanager --install \
-            "platform-tools" \
-            "platforms;android-36" \
-            "build-tools;36.0.0"
+  - name: Setup Gradle
+    uses: gradle/actions/setup-gradle@v6
 
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses || true
+  - name: Validate Gradle
+    run: ./gradlew --version
 
-      - name: Grant Gradle permissions
-        run: chmod +x gradlew
+  - name: Run unit tests
+    run: ./gradlew --no-daemon test
 
-      - name: Assemble debug APK
-        run: ./gradlew --no-daemon assembleDebug
+  - name: Build Debug APK
+    run: ./gradlew --no-daemon assembleDebug
 
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: M-B-CodeSpace-Studio-Debug-APK
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
+  - name: Upload Debug APK
+    uses: actions/upload-artifact@v4
+    with:
+      name: M-B-CodeSpace-Studio-debug
+      path: app/build/outputs/apk/debug/*.apk
+      retention-days: 14
