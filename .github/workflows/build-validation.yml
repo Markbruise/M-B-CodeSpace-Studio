@@ -37,3 +37,15 @@ jobs:
 
       - name: Validate project
         run: ./gradlew --no-daemon check lintDebug compileDebugAndroidTestSources assembleDebug
+
+      - name: Upload lint diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint-diagnostics
+          path: |
+            **/build/reports/lint-results-debug.txt
+            **/build/reports/lint-results-debug.html
+            **/build/reports/lint-results-debug.sarif
+          if-no-files-found: ignore
+          retention-days: 14
