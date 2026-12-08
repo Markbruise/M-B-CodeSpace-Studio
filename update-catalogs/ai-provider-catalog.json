@@ -3,15 +3,27 @@
   "providers": [
     {
       "id": "OPENAI",
-      "recommendedModels": ["gpt-4o-mini"]
+      "recommendedModels": [
+        "gpt-4o-mini"
+      ]
     },
     {
       "id": "GEMINI",
-      "recommendedModels": ["gemini-2.0-flash"]
+      "recommendedModels": [
+        "gemini-2.0-flash"
+      ]
     },
     {
       "id": "ANTHROPIC",
-      "recommendedModels": ["claude-3-5-haiku-latest"]
+      "recommendedModels": [
+        "claude-3-5-haiku-latest"
+      ]
+    },
+    {
+      "id": "FREEMODEL",
+      "recommendedModels": [
+        "deepseek-v4.1-flash"
+      ]
     }
   ]
 }
