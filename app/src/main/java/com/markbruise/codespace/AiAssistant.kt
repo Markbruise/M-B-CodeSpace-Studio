@@ -49,6 +49,7 @@ enum class AiProviderId(val title: String) {
     GITHUB_COPILOT("GitHub Copilot"),
     GEMINI("Google Gemini"),
     OPENAI("OpenAI"),
+    FREEMODEL("FreeModel"),
     ANTHROPIC("Anthropic Claude"),
     CUSTOM("Custom AI provider"),
 }
@@ -170,6 +171,7 @@ class AiProviderRegistry(
     private val adapters = buildMap {
         listOf(
         OpenAiAdapter(AiProviderId.OPENAI, transport),
+        OpenAiAdapter(AiProviderId.FREEMODEL, transport),
         OpenAiAdapter(AiProviderId.CUSTOM, transport),
         GeminiAdapter(transport),
         AnthropicAdapter(transport),
@@ -435,6 +437,7 @@ class AiAssistantService(
         val existing = settings.configuration(providerId)
         val endpoint = existing?.endpoint ?: when (providerId) {
             AiProviderId.OPENAI -> OPENAI_ENDPOINT
+            AiProviderId.FREEMODEL -> FREEMODEL_ENDPOINT
             AiProviderId.GEMINI -> GEMINI_ENDPOINT
             AiProviderId.ANTHROPIC -> ANTHROPIC_ENDPOINT
             AiProviderId.CUSTOM, AiProviderId.GITHUB_COPILOT -> ""
@@ -471,6 +474,14 @@ class AiAssistantService(
         when (configuration.providerId) {
             AiProviderId.OPENAI, AiProviderId.CUSTOM ->
                 OpenAiCompatibleProvider.validateConfiguration(configuration, apiKey)
+            AiProviderId.FREEMODEL -> {
+                if (configuration.endpoint != FREEMODEL_ENDPOINT ||
+                    !MODEL_NAME.matches(configuration.model)
+                ) {
+                    throw IOException("Use FreeModel's official chat-completions endpoint and a valid model ID.")
+                }
+                validateProviderKey(apiKey)
+            }
             AiProviderId.GEMINI -> {
                 if (configuration.endpoint != GEMINI_ENDPOINT ||
                     !configuration.model.matches(MODEL_NAME)
@@ -495,6 +506,15 @@ class AiAssistantService(
     companion object {
         const val OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions"
         const val OPENAI_DEFAULT_MODEL = "gpt-4o-mini"
+        const val FREEMODEL_ENDPOINT = "https://freemodel.in/v1/chat/completions"
+        const val FREEMODEL_DEFAULT_MODEL = "deepseek-v4.1-flash-1017"
+        val FREEMODEL_RECOMMENDED_MODELS = listOf(
+            "deepseek-v4.1-flash-1017",
+            "gpt-6.2-astra",
+            "grok-4.7",
+            "claude-haiku-5.5",
+            "glm-5.3-flash",
+        )
         const val GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
         const val GEMINI_DEFAULT_MODEL = "gemini-2.0-flash"
         const val ANTHROPIC_ENDPOINT = "https://api.anthropic.com/v1/messages"
