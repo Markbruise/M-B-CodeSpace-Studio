@@ -507,7 +507,7 @@ class AiAssistantService(
         const val OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions"
         const val OPENAI_DEFAULT_MODEL = "gpt-4o-mini"
         const val FREEMODEL_ENDPOINT = "https://freemodel.in/v1/chat/completions"
-        const val FREEMODEL_DEFAULT_MODEL = "deepseek-v4.1-flash"
+        const val FREEMODEL_DEFAULT_MODEL = "deepseek-v4.1-flash-1017"
         const val GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
         const val GEMINI_DEFAULT_MODEL = "gemini-2.0-flash"
         const val ANTHROPIC_ENDPOINT = "https://api.anthropic.com/v1/messages"
