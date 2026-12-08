@@ -427,6 +427,7 @@ fun AiAssistantPanel(
 private fun providerEndpoint(providerId: AiProviderId): String =
     when (providerId) {
         AiProviderId.OPENAI -> AiAssistantService.OPENAI_ENDPOINT
+        AiProviderId.FREEMODEL -> AiAssistantService.FREEMODEL_ENDPOINT
         AiProviderId.GEMINI -> AiAssistantService.GEMINI_ENDPOINT
         AiProviderId.ANTHROPIC -> AiAssistantService.ANTHROPIC_ENDPOINT
         AiProviderId.CUSTOM -> AiAssistantService.OPENAI_ENDPOINT
@@ -436,6 +437,7 @@ private fun providerEndpoint(providerId: AiProviderId): String =
 private fun providerModel(providerId: AiProviderId): String =
     when (providerId) {
         AiProviderId.OPENAI -> AiAssistantService.OPENAI_DEFAULT_MODEL
+        AiProviderId.FREEMODEL -> AiAssistantService.FREEMODEL_DEFAULT_MODEL
         AiProviderId.GEMINI -> AiAssistantService.GEMINI_DEFAULT_MODEL
         AiProviderId.ANTHROPIC -> AiAssistantService.ANTHROPIC_DEFAULT_MODEL
         AiProviderId.CUSTOM, AiProviderId.GITHUB_COPILOT -> ""
