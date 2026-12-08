@@ -194,9 +194,10 @@ class ProjectTemplateRegistry(
 
     init {
         initialTemplates.forEach { template ->
-            require(builtInTemplates.putIfAbsent(template.id, template) == null) {
+            require(!builtInTemplates.containsKey(template.id)) {
                 "A project template with id '${template.id}' is already registered."
             }
+            builtInTemplates[template.id] = template
         }
     }
 
@@ -205,9 +206,10 @@ class ProjectTemplateRegistry(
     fun find(id: String): ProjectTemplate? = remoteTemplates[id] ?: builtInTemplates[id]
 
     fun register(template: ProjectTemplate) {
-        require(template.id !in builtInTemplates && remoteTemplates.putIfAbsent(template.id, template) == null) {
+        require(template.id !in builtInTemplates && !remoteTemplates.containsKey(template.id)) {
             "A project template with id '${template.id}' is already registered."
         }
+        remoteTemplates[template.id] = template
     }
 
     fun replaceRemoteTemplates(templates: List<ProjectTemplate>) {
