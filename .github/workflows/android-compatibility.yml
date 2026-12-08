@@ -21,7 +21,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api-level: [21, 30]
+        include:
+          - api-level: 21
+            target: default
+            arch: x86
+          - api-level: 30
+            target: google_apis
+            arch: x86_64
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -40,12 +46,15 @@ jobs:
 
       - name: Boot Android emulator and smoke test
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: ${{ matrix.api-level }}
-          target: default
-          arch: x86
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
           profile: Nexus 5
           disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             adb install app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -W -n com.markbruise.codespace/.MainActivity
