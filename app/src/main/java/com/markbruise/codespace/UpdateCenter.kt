@@ -814,7 +814,9 @@ fun installVerifiedApk(context: Context, apkFile: File, expectedSha256: String):
     ) {
         throw IOException("The APK is not a newer M-B CodeSpace Studio package.")
     }
-    if (!context.packageManager.canRequestPackageInstalls()) {
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+        !context.packageManager.canRequestPackageInstalls()
+    ) {
         context.startActivity(
             Intent(
                 android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
