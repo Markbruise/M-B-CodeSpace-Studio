@@ -399,7 +399,7 @@ class GitRepositoryManager(private val store: StudioProjectStore) {
             id = commit.name,
             shortId = commit.id.abbreviate(7).name(),
             author = commit.authorIdent?.name ?: "Unknown",
-            committedAt = commit.committerIdent?.whenAsInstant?.let { Date(it.toEpochMilli()) } ?: Date(0),
+            committedAt = commit.committerIdent?.getWhen() ?: Date(0),
             message = commit.shortMessage.take(MAX_COMMIT_SUMMARY_LENGTH),
         )
 
