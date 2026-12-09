@@ -55,14 +55,4 @@ jobs:
           profile: Nexus 5
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
-            set -eu
-            adb install app/build/outputs/apk/debug/app-debug.apk
-            adb shell am start -W -n com.markbruise.codespace/.MainActivity
-            sleep 10
-            crash_log="$(adb logcat -d -t 2000 | grep -E 'FATAL EXCEPTION|AndroidRuntime' || true)"
-            if [ -n "$crash_log" ]; then
-              printf '%s\n' "$crash_log"
-              echo "Application crashed during startup."
-              exit 1
-            fi
-            adb shell dumpsys activity activities | grep -F 'com.markbruise.codespace/.MainActivity'
+            bash .github/scripts/android-smoke-test.sh
