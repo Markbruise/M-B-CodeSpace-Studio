@@ -169,7 +169,7 @@ class GitHubReleaseUpdateRemote : UpdateCenterRemote {
                     if (status !in 200..299) {
                         throw IOException("The update server returned HTTP $status.")
                     }
-                    if (connection.contentLengthLong > maximumBytes) {
+                    if ((connection.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L) > maximumBytes) {
                         throw IOException("The update asset exceeds the supported download size.")
                     }
                     return connection.inputStream.use { readBounded(it, maximumBytes) }
@@ -213,7 +213,7 @@ class GitHubReleaseUpdateRemote : UpdateCenterRemote {
                     if (status !in 200..299) {
                         throw IOException("The update server returned HTTP $status.")
                     }
-                    if (connection.contentLengthLong > maximumBytes) {
+                    if ((connection.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L) > maximumBytes) {
                         throw IOException("The update asset exceeds the supported download size.")
                     }
                     return connection.inputStream.use { input ->
