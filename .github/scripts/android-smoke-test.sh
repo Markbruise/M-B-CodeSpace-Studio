@@ -19,10 +19,13 @@ adb shell am start -W -n "$ACTIVITY"
 echo "Waiting for startup..."
 sleep 10
 
-echo "Checking for fatal application crashes..."
-crash_log="$(adb logcat -d -t 2000 | grep -F "FATAL EXCEPTION" || true)"
+echo "Reading Android crash log..."
+logcat_output="$(adb logcat -d -t 2000)"
+crash_log="$(printf '%s\n' "$logcat_output" | grep -F "FATAL EXCEPTION" || true)"
+
 if [ -n "$crash_log" ]; then
-  printf '%s\n' "$crash_log"
+  echo "Application crash detected. Last 250 Android log lines follow:"
+  printf '%s\n' "$logcat_output" | tail -n 250
   echo "Application crashed during startup."
   exit 1
 fi
