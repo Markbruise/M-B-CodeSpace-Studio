@@ -2,5 +2,8 @@
     <style name="Theme.CodeSpace" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowActionModeOverlay">true</item>
+        <!-- Sora Editor's diagnostic tooltip uses ?android:buttonBarButtonStyle.
+             Set it explicitly so its Buttons inflate consistently on API 21. -->
+        <item name="android:buttonBarButtonStyle">@android:style/Widget.Material.Button.Borderless</item>
     </style>
 </resources>
