@@ -48,7 +48,7 @@ object ProjectArchiveDownloader {
                     },
                 )
             }
-            if (connection.contentLengthLong > MAX_ARCHIVE_DOWNLOAD_BYTES) {
+            if ((connection.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L) > MAX_ARCHIVE_DOWNLOAD_BYTES) {
                 throw IOException("The project archive exceeds the download size limit.")
             }
             connection.inputStream.use { input ->

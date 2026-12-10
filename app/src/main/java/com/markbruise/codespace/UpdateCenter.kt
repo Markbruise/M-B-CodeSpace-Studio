@@ -169,7 +169,7 @@ class GitHubReleaseUpdateRemote : UpdateCenterRemote {
                     if (status !in 200..299) {
                         throw IOException("The update server returned HTTP $status.")
                     }
-                    if (connection.contentLengthLong > maximumBytes) {
+                    if ((connection.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L) > maximumBytes) {
                         throw IOException("The update asset exceeds the supported download size.")
                     }
                     return connection.inputStream.use { readBounded(it, maximumBytes) }
@@ -213,7 +213,7 @@ class GitHubReleaseUpdateRemote : UpdateCenterRemote {
                     if (status !in 200..299) {
                         throw IOException("The update server returned HTTP $status.")
                     }
-                    if (connection.contentLengthLong > maximumBytes) {
+                    if ((connection.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L) > maximumBytes) {
                         throw IOException("The update asset exceeds the supported download size.")
                     }
                     return connection.inputStream.use { input ->
@@ -814,7 +814,9 @@ fun installVerifiedApk(context: Context, apkFile: File, expectedSha256: String):
     ) {
         throw IOException("The APK is not a newer M-B CodeSpace Studio package.")
     }
-    if (!context.packageManager.canRequestPackageInstalls()) {
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+        !context.packageManager.canRequestPackageInstalls()
+    ) {
         context.startActivity(
             Intent(
                 android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,

@@ -86,7 +86,9 @@ class UrlConnectionJsonTransport : JsonHttpTransport {
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("User-Agent", USER_AGENT)
-            headers.forEach(connection::setRequestProperty)
+            for ((name, value) in headers) {
+                connection.setRequestProperty(name, value)
+            }
             if (body != null) {
                 connection.doOutput = true
                 if (headers.keys.none { it.equals("Content-Type", ignoreCase = true) }) {

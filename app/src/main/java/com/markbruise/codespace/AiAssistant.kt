@@ -175,9 +175,10 @@ class AiProviderRegistry(
         AnthropicAdapter(transport),
         ).forEach { put(it.id, it) }
         additionalAdapters.forEach { adapter ->
-            require(putIfAbsent(adapter.id, adapter) == null) {
+            require(!containsKey(adapter.id)) {
                 "An AI provider adapter for ${adapter.id} is already registered."
             }
+            put(adapter.id, adapter)
         }
     }
 

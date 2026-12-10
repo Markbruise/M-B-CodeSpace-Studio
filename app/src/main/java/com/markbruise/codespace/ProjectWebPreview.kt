@@ -207,7 +207,11 @@ fun ProjectWebPreview(
                             ) {
                                 if (request.isForMainFrame) {
                                     mainThread.post {
-                                        status = "Preview error: ${error.description}"
+                                        status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                            "Preview error: ${error.description}"
+                                        } else {
+                                            "Preview error (details unavailable on this Android version)."
+                                        }
                                     }
                                 }
                             }

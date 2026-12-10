@@ -37,9 +37,10 @@ object AiGeneratedProjectParser {
                 throw IOException("Generated project file entries require string content.", error)
             }
             validatePath(path)
-            if (files.putIfAbsent(path, content) != null) {
+            if (files.containsKey(path)) {
                 throw IOException("The AI response contains a duplicate project file path.")
             }
+            files[path] = content
             totalBytes += content.toByteArray(Charsets.UTF_8).size
             if (totalBytes > MAX_TOTAL_BYTES) {
                 throw IOException("Generated project files exceed the 1 MiB size limit.")
