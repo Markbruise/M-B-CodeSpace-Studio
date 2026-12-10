@@ -9,6 +9,25 @@ import org.junit.Test
 
 class UpdateCenterTest {
     @Test
+    fun updateCheckIntervalRetriesAfterFailuresAndClockChanges() {
+        val now = 10_000_000L
+        val recentSuccess = UpdateCenterSnapshot(lastCheckedMillis = now - 60_000L)
+        assertFalse(isUpdateCheckDue(recentSuccess, now))
+
+        val recentFailure = recentSuccess.copy(errorMessage = "Network unavailable")
+        assertTrue(isUpdateCheckDue(recentFailure, now))
+
+        assertTrue(isUpdateCheckDue(UpdateCenterSnapshot(), now))
+        assertTrue(isUpdateCheckDue(recentSuccess, recentSuccess.lastCheckedMillis - 1L))
+        assertTrue(
+            isUpdateCheckDue(
+                recentSuccess,
+                recentSuccess.lastCheckedMillis + UpdateCenterRepository.CHECK_INTERVAL_MILLIS,
+            ),
+        )
+    }
+
+    @Test
     fun manifestAcceptsOnlyFixedAssetNamesAndValidDigests() {
         val manifest = UpdateCenterRepository.parseManifest(
             """{"schemaVersion":1,"version":"2.3.4","apk":{"name":"app-release.apk","sha256":"$DIGEST"},"projectTemplates":{"name":"project-templates.json","sha256":"$DIGEST"},"aiProviderCatalog":{"name":"ai-provider-catalog.json","sha256":"$DIGEST"}}""",

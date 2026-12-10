@@ -49,7 +49,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
 
       - name: Install Android SDK
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
@@ -88,13 +90,23 @@ jobs:
           manifest_dump="$("$aapt" dump xmltree "$apk" AndroidManifest.xml)"
           grep -q "sdkVersion:'30'" <<< "$badging"
           grep -Eq 'screenOrientation.*0x6' <<< "$manifest_dump"
+          grep -Fq 'abiFilters += setOf("armeabi-v7a", "arm64-v8a", "x86_64")' app/build.gradle.kts
           unzip -Z1 "$apk" > "$RUNNER_TEMP/release-apk-entries.txt"
-          for abi in armeabi-v7a arm64-v8a x86_64; do
-            if ! grep -q "^lib/$abi/" "$RUNNER_TEMP/release-apk-entries.txt"; then
-              echo "Release APK is missing the $abi native libraries." >&2
-              exit 1
-            fi
-          done
+          while IFS= read -r entry; do
+            case "$entry" in
+              lib/*)
+                abi="${entry#lib/}"
+                abi="${abi%%/*}"
+                case "$abi" in
+                  armeabi-v7a|arm64-v8a|x86_64) ;;
+                  *)
+                    echo "Release APK contains unsupported native ABI: $abi" >&2
+                    exit 1
+                    ;;
+                esac
+                ;;
+            esac
+          done < "$RUNNER_TEMP/release-apk-entries.txt"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
           jarsigner -verify -certs "$aab"
           sha256sum "$apk" "$aab" > app/build/outputs/SHA256SUMS

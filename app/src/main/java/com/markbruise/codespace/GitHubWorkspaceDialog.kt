@@ -83,6 +83,7 @@ fun GitHubWorkspaceDialog(
     var message by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var selectedPage by remember { mutableStateOf("Repositories") }
+    var showPushConfirmation by remember { mutableStateOf(false) }
 
     fun launchOperation(operation: suspend () -> Unit) {
         if (busy) return
@@ -431,20 +432,22 @@ fun GitHubWorkspaceDialog(
                                 onClick = {
                                     launchOperation {
                                         val result = withContext(Dispatchers.IO) { integration.pull() }
-                                        message = "Pull: ${result.message}" +
+                                        if (!result.successful) {
+                                            throw IOException(
+                                                "Git pull did not complete successfully: ${result.message}" +
+                                                    if (result.conflicts.isEmpty()) "" else
+                                                        " · resolve conflicts in: ${result.conflicts.joinToString()}"
+                                            )
+                                        }
+                                        message = "Pull completed: ${result.message}" +
                                             if (result.conflicts.isEmpty()) "" else " · conflicts: ${result.conflicts.joinToString()}"
                                         localStatus = withContext(Dispatchers.IO) { integration.repositoryStatus() }
                                     }
                                 },
                             ) { Text("Pull") }
                             TextButton(
-                                enabled = !busy && login != null,
-                                onClick = {
-                                    launchOperation {
-                                        val updates = withContext(Dispatchers.IO) { integration.push() }
-                                        message = updates.joinToString().ifBlank { "Push completed with no ref updates." }
-                                    }
-                                },
+                                enabled = !busy && login != null && canSwitchProject,
+                                onClick = { showPushConfirmation = true },
                             ) { Text("Push") }
                         }
                         localStatus?.let { status ->
@@ -580,5 +583,35 @@ fun GitHubWorkspaceDialog(
                 }
             }
         }
+    }
+    if (showPushConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showPushConfirmation = false },
+            title = { Text("Publish local commits to GitHub?") },
+            text = {
+                Text(
+                    "This sends commits from every local branch to the configured GitHub remote. " +
+                        "Your project source and committed changes may become visible to people with access " +
+                        "to that repository. Review the Diff and confirm that the remote and repository " +
+                        "visibility are correct before continuing."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        showPushConfirmation = false
+                        launchOperation {
+                            val updates = withContext(Dispatchers.IO) { integration.push() }
+                            message = updates.joinToString().ifBlank { "Push completed with no ref updates." }
+                            refreshLocalStatusNow()
+                        }
+                    },
+                ) { Text("Publish commits") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPushConfirmation = false }) { Text("Cancel") }
+            },
+        )
     }
 }
