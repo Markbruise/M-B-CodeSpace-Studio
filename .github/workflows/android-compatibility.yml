@@ -1,3 +1,4 @@
+
 name: Android Compatibility Smoke Tests
 
 on:
@@ -9,7 +10,6 @@ on:
 permissions:
   contents: read
 
-# Queue runs for this branch instead of cancelling an active emulator job.
 concurrency:
   group: android-compatibility-${{ github.ref }}
   cancel-in-progress: false
@@ -19,6 +19,7 @@ jobs:
     name: Install and launch on Android ${{ matrix.api-level }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -26,12 +27,11 @@ jobs:
         include:
           - api-level: 21
             target: default
-            arch: x86
+            arch: x86_64
           - api-level: 30
-            # The smoke test needs Android APIs, not Google Play services.
-            # Use the lean AOSP image to reduce emulator startup failures.
             target: default
             arch: x86_64
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -50,10 +50,6 @@ jobs:
 
       - name: Boot Android emulator and smoke test
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          # GitHub standard hosted runners may not expose nested KVM virtualization.
-          # Explicitly allow the emulator's software CPU backend instead.
-          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: ${{ matrix.api-level }}
           target: ${{ matrix.target }}
