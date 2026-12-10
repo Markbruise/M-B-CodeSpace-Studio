@@ -18,6 +18,11 @@ jobs:
     name: Install and launch on Android 11 (API 30)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # GitHub-hosted Linux runners do not expose nested hardware acceleration.
+    # Force the emulator's supported TCG software CPU backend instead of
+    # allowing the emulator to exit immediately with "-accel off" unsupported.
+    env:
+      ANDROID_I_WANT_MY_TCG: "yes"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -41,5 +46,6 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: Nexus 5
+          emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: bash .github/scripts/android-smoke-test.sh
