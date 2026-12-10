@@ -432,7 +432,14 @@ fun GitHubWorkspaceDialog(
                                 onClick = {
                                     launchOperation {
                                         val result = withContext(Dispatchers.IO) { integration.pull() }
-                                        message = "Pull: ${result.message}" +
+                                        if (!result.successful) {
+                                            throw IOException(
+                                                "Git pull did not complete successfully: ${result.message}" +
+                                                    if (result.conflicts.isEmpty()) "" else
+                                                        " · resolve conflicts in: ${result.conflicts.joinToString()}"
+                                            )
+                                        }
+                                        message = "Pull completed: ${result.message}" +
                                             if (result.conflicts.isEmpty()) "" else " · conflicts: ${result.conflicts.joinToString()}"
                                         localStatus = withContext(Dispatchers.IO) { integration.repositoryStatus() }
                                     }
