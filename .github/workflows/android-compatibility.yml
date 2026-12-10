@@ -28,7 +28,9 @@ jobs:
             target: default
             arch: x86
           - api-level: 30
-            target: google_apis
+            # The smoke test needs Android APIs, not Google Play services.
+            # Use the lean AOSP image to reduce emulator startup failures.
+            target: default
             arch: x86_64
     steps:
       - name: Checkout repository
@@ -60,6 +62,6 @@ jobs:
           emulator-boot-timeout: 900
           disable-animations: true
           disable-linux-hw-accel: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             bash .github/scripts/android-smoke-test.sh
