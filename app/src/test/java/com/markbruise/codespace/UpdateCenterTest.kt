@@ -18,7 +18,7 @@ class UpdateCenterTest {
         assertTrue(isUpdateCheckDue(recentFailure, now))
 
         assertTrue(isUpdateCheckDue(UpdateCenterSnapshot(), now))
-        assertTrue(isUpdateCheckDue(recentSuccess, now - 1L))
+        assertTrue(isUpdateCheckDue(recentSuccess, recentSuccess.lastCheckedMillis - 1L))
         assertTrue(
             isUpdateCheckDue(
                 recentSuccess,
