@@ -88,7 +88,7 @@ jobs:
           aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
           badging="$("$aapt" dump badging "$apk")"
           manifest_dump="$("$aapt" dump xmltree "$apk" AndroidManifest.xml)"
-          grep -q "sdkVersion:'30'" <<< "$badging"
+          grep -q "sdkVersion:'26'" <<< "$badging"
           grep -Eq 'screenOrientation.*0x6' <<< "$manifest_dump"
           grep -Fq 'abiFilters += setOf("armeabi-v7a", "arm64-v8a", "x86_64")' app/build.gradle.kts
           unzip -Z1 "$apk" > "$RUNNER_TEMP/release-apk-entries.txt"

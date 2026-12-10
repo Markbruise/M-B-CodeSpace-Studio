@@ -4,11 +4,11 @@
 
 | Target | Configuration | Validation |
 |---|---|---|
-| Android 11 / API 30 | `minSdk = 30`; CI instrumentation is configured for API 30 | No emulator/device test run |
+| Android 8.0 / API 26+ | `minSdk = 26`; API 26 is required by the app's unguarded `java.nio.file` usage | No device compatibility test run |
 | Android 12+ backup behavior | Data extraction rules exclude credentials and project files | Manifest/resource behavior not instrumented |
 | ARMv7 | `armeabi-v7a` filter and native transitive libraries are present in current debug APK | Packaged only; no installation/runtime test |
 | ARM64 | `arm64-v8a` filter and native transitive libraries are present in current debug APK | Packaged only; no installation/runtime test |
-| x86_64 emulator | Added to ABI filters for API 30 CI emulator tests | Not run; local emulator acceleration unavailable |
+| x86_64 emulator | API 30 release smoke test is configured; API 26 is the minimum SDK | No API 26 device compatibility test run |
 | 2 GB RAM / constrained storage | Editor and import/preview input bounds exist | No device benchmark or low-storage test |
 | Android WebView | System WebView supplies preview runtime | Version differences and renderer pressure untested |
 | JGit | Pure-Java dependency; no native ABI implied | Android API compatibility, protocol behavior and performance unverified |
