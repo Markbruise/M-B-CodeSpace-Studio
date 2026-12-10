@@ -56,6 +56,16 @@ private fun copyAndHashBounded(input: InputStream, output: java.io.OutputStream,
 
 data class UpdateHistoryEntry(val timestampMillis: Long, val message: String)
 
+/**
+ * Failed checks must not consume the normal 24-hour interval. A clock that
+ * moved backwards also makes the previous timestamp unreliable, so retry.
+ */
+internal fun isUpdateCheckDue(state: UpdateCenterSnapshot, nowMillis: Long): Boolean =
+    state.errorMessage != null ||
+        state.lastCheckedMillis <= 0L ||
+        nowMillis < state.lastCheckedMillis ||
+        nowMillis - state.lastCheckedMillis >= UpdateCenterRepository.CHECK_INTERVAL_MILLIS
+
 data class UpdateCenterSnapshot(
     val lastCheckedMillis: Long = 0,
     val availableVersion: String? = null,
@@ -350,7 +360,7 @@ class UpdateCenterRepository(
     @Throws(IOException::class)
     fun checkIfDue(currentVersion: String): RemoteUpdateManifest? {
         val state = readState()
-        if (nowMillis() - state.lastCheckedMillis < CHECK_INTERVAL_MILLIS) {
+        if (!isUpdateCheckDue(state, nowMillis())) {
             return state.availableVersion?.let { readManifestFromState() }
         }
         return checkForUpdates(currentVersion)
