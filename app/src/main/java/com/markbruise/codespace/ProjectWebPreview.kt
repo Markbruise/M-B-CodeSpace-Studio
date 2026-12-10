@@ -2,6 +2,7 @@ package com.markbruise.codespace
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.ConsoleMessage
@@ -216,24 +217,28 @@ fun ProjectWebPreview(
                                 return true
                             }
                         }
-                        setWebViewRenderProcessClient(
-                            object : WebViewRenderProcessClient() {
-                                override fun onRenderProcessUnresponsive(
-                                    view: WebView,
-                                    renderer: WebViewRenderProcess?,
-                                ) {
-                                    mainThread.post {
-                                        status = "Preview stopped: the WebView renderer became unresponsive."
+                        // Render-process monitoring was added in API 29.
+                        // API 26–28 keep the normal WebView preview without this optional callback.
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            setWebViewRenderProcessClient(
+                                object : WebViewRenderProcessClient() {
+                                    override fun onRenderProcessUnresponsive(
+                                        view: WebView,
+                                        renderer: WebViewRenderProcess?,
+                                    ) {
+                                        mainThread.post {
+                                            status = "Preview stopped: the WebView renderer became unresponsive."
+                                        }
+                                        renderer?.terminate()
                                     }
-                                    renderer?.terminate()
-                                }
 
-                                override fun onRenderProcessResponsive(
-                                    view: WebView,
-                                    renderer: WebViewRenderProcess?,
-                                ) = Unit
-                            },
-                        )
+                                    override fun onRenderProcessResponsive(
+                                        view: WebView,
+                                        renderer: WebViewRenderProcess?,
+                                    ) = Unit
+                                },
+                            )
+                        }
                         webViewRef.set(this)
                     }
                 },
