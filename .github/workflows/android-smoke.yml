@@ -1,4 +1,5 @@
 name: Android Compatibility Smoke Test
+run-name: Android API compatibility and workspace instrumentation
 
 on:
   pull_request:
