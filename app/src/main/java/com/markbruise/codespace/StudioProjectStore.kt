@@ -791,9 +791,6 @@ class StudioProjectStore(
                 stream.write(contents)
                 stream.fd.sync()
             }
-            if (target.isFile && !target.copyTo(backup, overwrite = false).exists()) {
-                throw IOException("Could not preserve ${target.name} before saving.")
-            }
             if (target.exists() && !target.renameTo(backup)) {
                 throw IOException("Could not preserve ${target.name} before saving.")
             }
