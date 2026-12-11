@@ -77,9 +77,15 @@ class MainActivity : ComponentActivity() {
             this,
             0,
             Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0,
         )
-        val notification = android.app.Notification.Builder(this, UPDATE_NOTIFICATION_CHANNEL)
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            android.app.Notification.Builder(this, UPDATE_NOTIFICATION_CHANNEL)
+        } else {
+            @Suppress("DEPRECATION")
+            android.app.Notification.Builder(this)
+        }
+        val notification = builder
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("M-B CodeSpace Studio update available")
             .setContentText("Version $version is ready to review in Settings.")
