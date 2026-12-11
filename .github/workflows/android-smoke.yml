@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   install-and-launch:
-    name: Install and launch on Android API ${{ matrix.api-level }}
+    name: Install, launch and instrument on Android API ${{ matrix.api-level }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
