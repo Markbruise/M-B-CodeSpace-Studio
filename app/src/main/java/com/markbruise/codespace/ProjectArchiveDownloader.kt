@@ -48,7 +48,10 @@ object ProjectArchiveDownloader {
                     },
                 )
             }
-            if (connection.contentLengthLong > MAX_ARCHIVE_DOWNLOAD_BYTES) {
+            // getContentLength() is available on API 21; the stream limit below
+            // still enforces the cap when the server omits or overflows its length.
+            val contentLength = connection.contentLength
+            if (contentLength >= 0 && contentLength.toLong() > MAX_ARCHIVE_DOWNLOAD_BYTES) {
                 throw IOException("The project archive exceeds the download size limit.")
             }
             connection.inputStream.use { input ->
