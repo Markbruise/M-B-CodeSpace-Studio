@@ -7,9 +7,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.ByteArrayOutputStream
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -277,12 +274,9 @@ class StudioProjectStore(
                 throw IOException("The selected archive contains no project files.")
             }
             writeAtomically(File(staging, PROJECT_MARKER), "imported")
-            try {
-                Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                if (!staging.renameTo(destination)) {
-                    throw IOException("Could not finalize the imported project.")
-                }
+            // Staging and destination share the same private projects directory.
+            if (!staging.renameTo(destination)) {
+                throw IOException("Could not finalize the imported project.")
             }
         } catch (error: Exception) {
             if (!deleteRecursively(staging)) {
@@ -349,12 +343,9 @@ class StudioProjectStore(
         ) {
             throw IOException("The cloned project could not be safely finalized.")
         }
-        try {
-            Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: AtomicMoveNotSupportedException) {
-            if (!staging.renameTo(destination)) {
-                throw IOException("Could not finalize the cloned project.")
-            }
+        // Staging and destination are siblings on the same filesystem.
+        if (!staging.renameTo(destination)) {
+            throw IOException("Could not finalize the cloned project.")
         }
         openProject(name)
     }
@@ -397,7 +388,7 @@ class StudioProjectStore(
             }
             for (child in children) {
                 if (child.isDirectory && !child.name.startsWith(".") &&
-                    !Files.isSymbolicLink(child.toPath())
+                    child.canonicalFile == child.absoluteFile
                 ) {
                     if (directory == projectRoot) projects += child.name
                     visit(child)
@@ -407,7 +398,7 @@ class StudioProjectStore(
         visit(projectRoot)
         val markedPaths = projects.toList()
         projectRoot.listFiles()
-            ?.filter { it.isDirectory && !it.name.startsWith(".") && !Files.isSymbolicLink(it.toPath()) }
+            ?.filter { it.isDirectory && !it.name.startsWith(".") && it.canonicalFile == it.absoluteFile }
             ?.forEach { directory ->
                 if (markedPaths.none { it.startsWith(directory.name + "/") }) {
                     projects += directory.name
