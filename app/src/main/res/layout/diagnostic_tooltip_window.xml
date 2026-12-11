@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- API 21-compatible replacement for Sora Editor's diagnostic tooltip.
-     Sora's stock layout inflates platform Buttons using buttonBarButtonStyle;
-     this lightweight TextView layout keeps the same IDs and click behavior. -->
+<!-- Minimal API 21-safe override for Sora's diagnostic tooltip. Keep the
+     resource IDs consumed by DefaultDiagnosticTooltipLayout. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/magnifier_background"
+    android:background="#ff303030"
     android:clipChildren="true"
     android:orientation="vertical">
 
@@ -22,16 +21,18 @@
 
             <TextView
                 android:id="@+id/diagnostic_tooltip_brief_message"
-                style="?android:textAppearanceMedium"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content" />
+                android:layout_height="wrap_content"
+                android:textColor="#ffffffff"
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/diagnostic_tooltip_detailed_message"
-                style="?android:textAppearanceSmall"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp" />
+                android:layout_marginTop="8dp"
+                android:textColor="#ffdddddd"
+                android:textSize="14sp" />
 
         </LinearLayout>
     </ScrollView>
@@ -40,7 +41,7 @@
         android:id="@+id/diagnostic_container_quickfix"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#11000000">
+        android:background="#ff252525">
 
         <LinearLayout
             android:layout_width="wrap_content"
@@ -60,7 +61,8 @@
                 android:paddingLeft="12dp"
                 android:paddingRight="12dp"
                 android:textAllCaps="false"
-                android:textColor="@android:color/holo_blue_light" />
+                android:textColor="#ff33b5e5"
+                android:textSize="14sp" />
 
             <TextView
                 android:id="@+id/diagnostic_tooltip_more_actions"
@@ -72,9 +74,10 @@
                 android:minHeight="48dp"
                 android:paddingLeft="12dp"
                 android:paddingRight="12dp"
-                android:text="@string/sora_editor_diagnostics_more_actions"
+                android:text="More actions"
                 android:textAllCaps="false"
-                android:textColor="@android:color/holo_blue_light" />
+                android:textColor="#ff33b5e5"
+                android:textSize="14sp" />
 
         </LinearLayout>
     </HorizontalScrollView>
