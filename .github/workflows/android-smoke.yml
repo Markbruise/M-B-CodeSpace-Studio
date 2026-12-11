@@ -15,9 +15,19 @@ concurrency:
 
 jobs:
   install-and-launch:
-    name: Install and launch on Android 11 (API 30)
+    name: Install and launch on Android API ${{ matrix.api-level }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api-level: 21
+            target: default
+            arch: x86
+          - api-level: 30
+            target: google_apis
+            arch: x86_64
     steps:
       - uses: actions/checkout@v4
 
@@ -40,9 +50,9 @@ jobs:
       - name: Boot emulator and run smoke test
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
-          target: google_apis
-          arch: x86_64
+          api-level: ${{ matrix.api-level }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
           profile: Nexus 5
           emulator-boot-timeout: 900
           disable-linux-hw-accel: false
