@@ -14,10 +14,10 @@ echo "Waiting for startup..."
 sleep 10
 
 echo "Checking for application crashes..."
-crash_log="$(adb logcat -d -t 2000 | grep -F 'FATAL EXCEPTION' || true)"
+crash_log="$(adb logcat -d -t 2000 | grep -A 40 -m 1 -F 'FATAL EXCEPTION' || true)"
 
 if [ -n "$crash_log" ]; then
-    echo "Application crashed during startup:"
+    echo "Application crashed during startup (full exception excerpt):"
     printf '%s\n' "$crash_log"
     exit 1
 fi
@@ -25,4 +25,9 @@ fi
 echo "Checking MainActivity..."
 adb shell dumpsys activity activities | grep -F 'com.markbruise.codespace/.MainActivity'
 
-echo "M-B CodeSpace Studio smoke test PASSED."
+echo "M-B CodeSpace Studio startup smoke test PASSED."
+
+echo "Running Android instrumentation tests on this API level..."
+./gradlew --no-daemon connectedDebugAndroidTest --stacktrace
+
+echo "M-B CodeSpace Studio startup and instrumentation tests PASSED."

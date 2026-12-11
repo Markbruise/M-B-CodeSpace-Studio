@@ -3,6 +3,7 @@ package com.markbruise.codespace
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -179,7 +180,7 @@ class GitHubReleaseUpdateRemote : UpdateCenterRemote {
                     if (status !in 200..299) {
                         throw IOException("The update server returned HTTP $status.")
                     }
-                    if (connection.contentLengthLong > maximumBytes) {
+                    if (connection.contentLength > maximumBytes) {
                         throw IOException("The update asset exceeds the supported download size.")
                     }
                     return connection.inputStream.use { readBounded(it, maximumBytes) }
@@ -223,7 +224,7 @@ class GitHubReleaseUpdateRemote : UpdateCenterRemote {
                     if (status !in 200..299) {
                         throw IOException("The update server returned HTTP $status.")
                     }
-                    if (connection.contentLengthLong > maximumBytes) {
+                    if (connection.contentLength > maximumBytes) {
                         throw IOException("The update asset exceeds the supported download size.")
                     }
                     return connection.inputStream.use { input ->
@@ -824,13 +825,28 @@ fun installVerifiedApk(context: Context, apkFile: File, expectedSha256: String):
     ) {
         throw IOException("The APK is not a newer M-B CodeSpace Studio package.")
     }
-    if (!context.packageManager.canRequestPackageInstalls()) {
-        context.startActivity(
-            Intent(
-                android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${context.packageName}"),
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+    val canInstallUnknownSources =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.packageManager.canRequestPackageInstalls()
+        } else {
+            // Android 5–7 use the device-wide unknown-sources setting.
+            android.provider.Settings.Secure.getInt(
+                context.contentResolver,
+                android.provider.Settings.Secure.INSTALL_NON_MARKET_APPS,
+                0,
+            ) == 1
+        }
+    if (!canInstallUnknownSources) {
+        val settingsIntent =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(
+                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}"),
+                )
+            } else {
+                Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)
+            }
+        context.startActivity(settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return false
     }
     val contentUri = FileProvider.getUriForFile(

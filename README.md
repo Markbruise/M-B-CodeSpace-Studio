@@ -1,11 +1,11 @@
 # M-B CodeSpace Studio
 
-Android-first coding workstation foundation for Android 11 and later.
+Android-first coding workstation foundation targeting Android 5.0 (API 21) and later; API 21 compatibility is under active validation.
 
 ## Workstation
 
 - Kotlin and Jetpack Compose
-- Minimum Android version: Android 11 (API 30)
+- Minimum Android target: Android 5.0 (API 21); build and device validation are still required before claiming support
 - Application modules: `app`, `core:model`, `core:settings`, `core:designsystem`, and `feature:settings`
 - Landscape-only workstation Activity
 - Desktop-style editor workspace with collapsible/resizable explorer, editor, tools, and output panels
@@ -210,7 +210,7 @@ or choose a specific version from
 [GitHub Releases](https://github.com/Markbruise/M-B-CodeSpace-Studio/releases).
 The complete source code remains in this repository.
 
-On Android 11 or later, download `app-release.apk`, allow the browser or file
+After the release gates pass, install on Android 5.0 or later (the API 21 minimum is a target, not yet a verified compatibility claim), allow the browser or file
 manager to install unknown apps when prompted, and open **M-B CodeSpace
 Studio**. The workstation opens in landscape. Revoke the install permission
 afterward if it is no longer needed. APK updates must be signed with the same

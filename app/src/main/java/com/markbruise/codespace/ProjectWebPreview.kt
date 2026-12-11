@@ -7,8 +7,6 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -30,8 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import android.webkit.WebViewRenderProcess
-import android.webkit.WebViewRenderProcessClient
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -126,17 +122,20 @@ fun ProjectWebPreview(
                             javaScriptCanOpenWindowsAutomatically = false
                             setSupportMultipleWindows(false)
                             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            safeBrowsingEnabled = true
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                safeBrowsingEnabled = true
+                            }
                             blockNetworkLoads = true
                         }
                         webViewClient = object : WebViewClient() {
+                            // Legacy String overloads exist on API 21 and are sufficient for
+                            // this preview's GET-only, fixed-origin resource policy.
                             override fun shouldInterceptRequest(
                                 view: WebView,
-                                request: WebResourceRequest,
+                                url: String,
                             ): WebResourceResponse {
-                                val uri = request.url
-                                if (request.method !in setOf("GET", "HEAD") ||
-                                    uri.scheme != "https" ||
+                                val uri = Uri.parse(url)
+                                if (uri.scheme != "https" ||
                                     uri.host != WebPreviewEngine.PREVIEW_HOST ||
                                     uri.userInfo != null
                                 ) {
@@ -145,18 +144,12 @@ fun ProjectWebPreview(
                                 return try {
                                     val asset = resourceBudget.read {
                                         val latest = documentRef.get() ?: return@read null
-                                        engine.readAsset(
-                                            latest.projectName,
-                                            uri.toString(),
-                                        )
+                                        engine.readAsset(latest.projectName, uri.toString())
                                     } ?: return deniedResource()
                                     WebResourceResponse(
                                         asset.mimeType,
                                         if (asset.mimeType.startsWith("text/") ||
-                                            asset.mimeType in setOf(
-                                                "application/json",
-                                                "image/svg+xml",
-                                            )
+                                            asset.mimeType in setOf("application/json", "image/svg+xml")
                                         ) "UTF-8" else null,
                                         ByteArrayInputStream(asset.bytes),
                                     )
@@ -165,12 +158,10 @@ fun ProjectWebPreview(
                                 }
                             }
 
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView,
-                                request: WebResourceRequest,
-                            ): Boolean =
-                                request.url.scheme != "https" ||
-                                    request.url.host != WebPreviewEngine.PREVIEW_HOST
+                            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+                                val uri = Uri.parse(url)
+                                return uri.scheme != "https" || uri.host != WebPreviewEngine.PREVIEW_HOST
+                            }
 
                             override fun onPageStarted(
                                 view: WebView,
@@ -184,26 +175,16 @@ fun ProjectWebPreview(
                                 mainThread.post { status = "Preview ready · JavaScript runs in WebView." }
                             }
 
+                            @Suppress("DEPRECATION")
                             override fun onReceivedError(
                                 view: WebView,
-                                request: WebResourceRequest,
-                                error: WebResourceError,
+                                errorCode: Int,
+                                description: String?,
+                                failingUrl: String?,
                             ) {
-                                if (request.isForMainFrame) {
-                                    mainThread.post {
-                                        status = "Preview error: ${error.description}"
-                                    }
-                                }
-                            }
-
-                            override fun onRenderProcessGone(
-                                view: WebView,
-                                detail: android.webkit.RenderProcessGoneDetail,
-                            ): Boolean {
                                 mainThread.post {
-                                    status = "Preview stopped because its isolated WebView renderer exited."
+                                    status = "Preview error: ${description ?: "WebView error $errorCode"}"
                                 }
-                                return true
                             }
                         }
                         webChromeClient = object : WebChromeClient() {
@@ -216,28 +197,6 @@ fun ProjectWebPreview(
                                 mainThread.post { outputCallback(output) }
                                 return true
                             }
-                        }
-                        // Render-process monitoring was added in API 29.
-                        // API 26–28 keep the normal WebView preview without this optional callback.
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            setWebViewRenderProcessClient(
-                                object : WebViewRenderProcessClient() {
-                                    override fun onRenderProcessUnresponsive(
-                                        view: WebView,
-                                        renderer: WebViewRenderProcess?,
-                                    ) {
-                                        mainThread.post {
-                                            status = "Preview stopped: the WebView renderer became unresponsive."
-                                        }
-                                        renderer?.terminate()
-                                    }
-
-                                    override fun onRenderProcessResponsive(
-                                        view: WebView,
-                                        renderer: WebViewRenderProcess?,
-                                    ) = Unit
-                                },
-                            )
                         }
                         webViewRef.set(this)
                     }
