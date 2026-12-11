@@ -1,7 +1,7 @@
 # M-B CodeSpace Studio Architecture
 
 **Status:** Native landscape workstation, project/editor subsystem, bounded WebView preview, GitHub/JGit workflows, an opt-in AI provider adapter, and metadata-only extension package management are implemented in source; executable extensions, Android device validation, and production readiness remain outstanding.
-**Scope:** Android 11+ (minimum API 30), ARMv7 (`armeabi-v7a`) and ARM64 (`arm64-v8a`), with approximately 2 GB RAM and constrained storage/network.
+**Scope:** Android 5.0+ (minimum API 21 target), ARMv7 (`armeabi-v7a`) and ARM64 (`arm64-v8a`). API 21 support is an explicit compatibility objective and remains unverified until CI and device tests pass.
 
 The Phase 2 dependency baseline is centralized in `gradle/libs.versions.toml`:
 AGP 9.5.0 (built-in Kotlin), Kotlin Compose compiler plugin 2.4.10, Compose
@@ -236,7 +236,7 @@ Use app-private project storage as the canonical working tree. SAF provides user
 
 ### Stage 0 — validation spikes (release blocker)
 
-1. Establish Gradle/Compose/API 30 build and an `armeabi-v7a` plus `arm64-v8a` APK.
+1. Establish Gradle/Compose builds at API 21 and current API levels, plus `armeabi-v7a` and `arm64-v8a` APKs.
 2. Benchmark Compose + Sora on an actual 2 GB ARMv7/API 30 device: cold start, 1 MiB file open/edit, IME/selection, process death recovery, memory and APK size. Review Sora LGPL-2.1 obligations and transitive licenses.
 3. Prove an actual PTY child process starts, accepts input, streams output and exits on API 30 for both ABIs. Record exact shell commands available. If this fails, evaluate a small bundled shell/runtime or make the unsupported terminal capability explicit; do not fake a terminal.
 4. Test WebView preview lifecycle and memory on the same hardware.
@@ -321,9 +321,9 @@ Use app-private project storage as the canonical working tree. SAF provides user
 ### GitHub Actions gates
 
 - **Pull request:** pinned JDK/Gradle/Android SDK; formatting/lint/static analysis; unit tests; Android lint; dependency/license and secret scans; debug builds for `armeabi-v7a` and `arm64-v8a`. No signing keys or production credentials in pull-request jobs.
-- **Emulator integration:** API 30 plus a current supported API image for startup, navigation, storage, editor, process execution, WebView and accessibility smoke tests. Emulator CPU ABI does not validate ARM native artifacts.
+- **Emulator integration:** API 21, API 30 and a current supported API image for startup, navigation, storage, editor, process execution, WebView and accessibility smoke tests. Emulator CPU ABI does not validate ARM native artifacts.
 - **ABI packaging:** inspect APK/AAB contents and assert every `.so` is present for the intended ABI; run `apkanalyzer`/bundle checks; record artifact and dependency sizes.
-- **Device verification:** release candidate runs on physical Android 11 ARMv7 and ARM64 devices, including a ~2 GB RAM profile; test process death, low storage, network loss and background/foreground transitions. Do not mark the ARMv7 matrix green using only x86_64 emulator tests.
+- **Device verification:** release candidate runs on physical Android 5/API 21 ARMv7 and ARM64 devices, plus newer Android devices, including a ~2 GB RAM profile; test process death, low storage, network loss and background/foreground transitions. Do not mark the ARMv7 matrix green using only x86_64 emulator tests.
 - **Release:** protected environment, least-privilege signing secrets, signed APK splits/AAB as appropriate, checksum/SBOM/license notices, and GitHub Release/Actions artifact. Never publish a debug/test-key APK as a production release.
 
 Tests should include unit tests for OAuth scope/expiry/credential lifecycle and capability/error mapping; instrumentation tests for GitHub HTTP formatting/errors, AI consent/provider failures, Keystore storage, local Git commit/history/recovery exclusion, SAF grant/revoke, editor save/recovery, preview teardown, and orientation/layout; and on-device performance/memory tests. Tests for terminal/runtime must launch a real process, not a mocked “successful run.”
@@ -352,7 +352,7 @@ Tests should include unit tests for OAuth scope/expiry/credential lifecycle and 
 These are release gates to measure, not claims that the current repository meets them:
 
 1. A clean checkout builds debug and release candidates for `armeabi-v7a` and `arm64-v8a`; CI verifies each native library's ABI and release signing is separate from PR builds.
-2. App installs and runs on physical Android 11/API 30 ARMv7 and ARM64 devices. ARMv7 support is not declared until the full required feature path passes there.
+2. App installs and runs on physical Android 5/API 21 and newer ARMv7 and ARM64 devices. ARMv7 support is not declared until the full required feature path passes there.
 3. Workstation launches in landscape when allowed; at narrow widths the explorer/preview/terminal collapse or resize while the editor remains usable and every action is reachable by touch, keyboard and accessibility services.
 4. Project create/open/edit/save/reopen and SAF import/export persist real file contents; interrupted writes recover without silently replacing newer files.
 5. Editor offers syntax highlighting, normal selection/IME/undo, dirty-state indication, save errors and recoverable state after process death.
