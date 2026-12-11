@@ -25,4 +25,9 @@ fi
 echo "Checking MainActivity..."
 adb shell dumpsys activity activities | grep -F 'com.markbruise.codespace/.MainActivity'
 
-echo "M-B CodeSpace Studio smoke test PASSED."
+echo "M-B CodeSpace Studio startup smoke test PASSED."
+
+echo "Running Android instrumentation tests on this API level..."
+./gradlew --no-daemon connectedDebugAndroidTest --stacktrace
+
+echo "M-B CodeSpace Studio startup and instrumentation tests PASSED."
