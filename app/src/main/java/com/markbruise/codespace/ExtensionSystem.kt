@@ -1002,26 +1002,42 @@ private fun writeJsonAtomically(file: File, json: JSONObject) {
     if (parent != null && !parent.exists() && !parent.mkdirs()) {
         throw IOException("Could not create local extension storage.")
     }
-    val temporary = File(parent, ".${file.name}.${UUID.randomUUID()}.tmp")
+    val suffix = UUID.randomUUID().toString()
+    val temporary = File(parent, ".${file.name}.$suffix.tmp")
+    val backup = File(parent, ".${file.name}.$suffix.bak")
     var operationError: IOException? = null
     try {
         FileOutputStream(temporary).use { output ->
             output.write(json.toString().toByteArray(Charsets.UTF_8))
             output.fd.sync()
         }
-        // The temporary file is a sibling of the target; rename avoids API 26 java.nio.file.
-        if (file.exists() && !file.delete()) {
-            throw IOException("Could not replace the local extension registry.")
+        // Rename siblings on the same filesystem; retain the old registry until the new file is in place.
+        if (file.exists() && !file.renameTo(backup)) {
+            throw IOException("Could not preserve the local extension registry.")
         }
         if (!temporary.renameTo(file)) {
+            if (backup.exists() && !backup.renameTo(file)) {
+                throw IOException("Could not restore the previous local extension registry.")
+            }
             throw IOException("Could not save the local extension registry.")
+        }
+        if (backup.exists() && !backup.delete()) {
+            throw IOException("Saved the extension registry, but could not remove its recovery copy.")
         }
     } catch (error: IOException) {
         operationError = error
+        if (!file.exists() && backup.exists() && !backup.renameTo(file)) {
+            error.addSuppressed(IOException("Could not restore the previous local extension registry."))
+        }
         throw error
     } finally {
         if (temporary.exists() && !temporary.delete()) {
             val cleanupError = IOException("Could not remove temporary extension registry data.")
+            if (operationError != null) operationError.addSuppressed(cleanupError)
+            else throw cleanupError
+        }
+        if (backup.exists() && file.exists() && !backup.delete()) {
+            val cleanupError = IOException("Could not remove extension registry recovery data.")
             if (operationError != null) operationError.addSuppressed(cleanupError)
             else throw cleanupError
         }
