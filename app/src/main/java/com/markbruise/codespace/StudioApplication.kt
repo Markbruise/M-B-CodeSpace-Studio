@@ -18,6 +18,8 @@ class StudioApplication : Application() {
         private set
     lateinit var updateCenterRepository: UpdateCenterRepository
         private set
+    lateinit var executionEngine: SecureExecutionEngine
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -39,6 +41,7 @@ class StudioApplication : Application() {
                 extensionManager = extensionManager,
                 projectStore = projectStore,
             )
+        executionEngine = SecureExecutionEngine(this)
         try {
             projectStore.replaceRemoteProjectTemplates(updateCenterRepository.installedProjectTemplates())
         } catch (error: IOException) {

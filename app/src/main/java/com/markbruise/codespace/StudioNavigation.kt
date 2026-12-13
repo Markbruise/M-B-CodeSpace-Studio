@@ -259,7 +259,7 @@ fun StudioCapabilityScreen(route: String, onOpenHome: () -> Unit) {
     val (title, description, status) = when (route) {
         "development" -> Triple(
             "Development",
-            "The integrated workspace supports code editing and a sandboxed, local HTML/CSS/JavaScript preview.",
+            "The integrated workspace supports code editing and a bounded local HTML/CSS/JavaScript preview.",
             "An operating-system terminal, Python/Java/Kotlin runtimes, debugger, and Android build runtime are not enabled.",
         )
         else -> Triple(

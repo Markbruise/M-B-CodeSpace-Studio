@@ -60,6 +60,23 @@ fi
 
 echo "Editor performance instrumentation PASSED."
 
+echo "Running secure execution service instrumentation tests..."
+secure_execution_output="$(adb shell am instrument -w -r -e class com.markbruise.codespace.SecureExecutionInstrumentationTest "$instrumentation_component" 2>&1)" || {
+    printf '%s\n' "$secure_execution_output"
+    exit 1
+}
+printf '%s\n' "$secure_execution_output"
+if printf '%s\n' "$secure_execution_output" | grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_CODE: -[2-9][0-9]*'; then
+    echo "::error::Secure execution instrumentation reported a failure."
+    exit 1
+fi
+if ! printf '%s\n' "$secure_execution_output" | grep -Eq 'OK \([1-9][0-9]* tests?\)'; then
+    echo "::error::Secure execution instrumentation did not report an explicit successful JUnit summary."
+    exit 1
+fi
+
+echo "Secure execution service instrumentation PASSED."
+
 echo "Collecting editor performance baseline..."
 performance_log="$(adb logcat -d -s MBCS_PERF_BASELINE:I '*:S' | grep -F 'MBCS_PERF_BASELINE' || true)"
 adaptive_performance_log="$(adb logcat -d -s MBCS_PERF_ADAPTIVE:I '*:S' | grep -F 'MBCS_PERF_ADAPTIVE' || true)"

@@ -1,0 +1,177 @@
+package com.markbruise.codespace
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
+import android.os.Process
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SecureExecutionInstrumentationTest {
+    @Test
+    fun executionServiceStartsInSeparateProcessAndRejectsUnauthorizedFileAccess() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val connected = CountDownLatch(1)
+        var service: ISecureExecutionService? = null
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                service = ISecureExecutionService.Stub.asInterface(binder)
+                connected.countDown()
+            }
+
+            override fun onServiceDisconnected(name: ComponentName?) {
+                service = null
+            }
+        }
+        val intent = Intent(context, SecureExecutionService::class.java)
+        assertTrue(context.bindService(intent, connection, Context.BIND_AUTO_CREATE))
+        try {
+            assertTrue(connected.await(5, TimeUnit.SECONDS))
+            val remote = checkNotNull(service)
+            val status = remote.processStatus()
+            assertTrue(status.getBoolean("ready"))
+            assertNotEquals(Process.myPid(), status.getInt("pid"))
+
+            val denied = remote.readProjectFile("missing-session", "Project", "../secret")
+            assertEquals(false, denied.getBoolean("success"))
+            assertTrue(denied.getString("error").orEmpty().isNotBlank())
+        } finally {
+            context.unbindService(connection)
+        }
+    }
+
+    @Test
+    fun executionServiceRejectsUnsupportedCapability() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val connected = CountDownLatch(1)
+        var service: ISecureExecutionService? = null
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                service = ISecureExecutionService.Stub.asInterface(binder)
+                connected.countDown()
+            }
+
+            override fun onServiceDisconnected(name: ComponentName?) {}
+        }
+        assertTrue(context.bindService(Intent(context, SecureExecutionService::class.java), connection, Context.BIND_AUTO_CREATE))
+        try {
+            assertTrue(connected.await(5, TimeUnit.SECONDS))
+            val result = checkNotNull(service).createExecutionSession(
+                "session-1",
+                "Project",
+                "shell",
+                "",
+                android.os.Bundle().apply {
+                    putLong("timeoutMillis", 1_000)
+                    putLong("maximumOutputBytes", 4_096)
+                },
+            )
+            assertEquals(false, result.getBoolean("success"))
+            assertTrue(result.getString("error").orEmpty().contains("unsupported"))
+        } finally {
+            context.unbindService(connection)
+        }
+    }
+
+    @Test
+    fun executionServiceNeverCreatesSessionOrGrantForUnsupportedCapability() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val connected = CountDownLatch(1)
+        var service: ISecureExecutionService? = null
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                service = ISecureExecutionService.Stub.asInterface(binder)
+                connected.countDown()
+            }
+            override fun onServiceDisconnected(name: ComponentName?) {
+                service = null
+            }
+        }
+        assertTrue(context.bindService(
+            Intent(context, SecureExecutionService::class.java),
+            connection,
+            Context.BIND_AUTO_CREATE,
+        ))
+        try {
+            assertTrue(connected.await(5, TimeUnit.SECONDS))
+            val remote = checkNotNull(service)
+            val limits = android.os.Bundle().apply {
+                putLong("timeoutMillis", 1_000)
+                putLong("maximumOutputBytes", 4_096)
+            }
+            val first = remote.createExecutionSession("duplicate-id", "Project", "shell", "", limits)
+            val second = remote.createExecutionSession("duplicate-id", "Project", "shell", "", limits)
+            assertEquals(false, first.getBoolean("success"))
+            assertEquals(false, second.getBoolean("success"))
+            val status = remote.processStatus()
+            assertEquals(0, status.getInt("activeSessions"))
+            assertEquals(0, status.getInt("activeGrants"))
+            val deniedRead = remote.readProjectFile("duplicate-id", "Project", "src/main.kt")
+            assertEquals(false, deniedRead.getBoolean("success"))
+        } finally {
+            context.unbindService(connection)
+        }
+    }
+
+    @Test
+    fun executionServiceProcessDeathCanBeDetectedAndRebound() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val firstConnected = CountDownLatch(1)
+        val firstDead = CountDownLatch(1)
+        var firstBinder: IBinder? = null
+        val firstConnection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                firstBinder = binder
+                connectedLatch(firstConnected)
+            }
+
+            override fun onServiceDisconnected(name: ComponentName?) {}
+        }
+        assertTrue(context.bindService(
+            Intent(context, SecureExecutionService::class.java),
+            firstConnection,
+            Context.BIND_AUTO_CREATE,
+        ))
+        try {
+            assertTrue(firstConnected.await(5, TimeUnit.SECONDS))
+            val binder = checkNotNull(firstBinder)
+            binder.linkToDeath({ firstDead.countDown() }, 0)
+            val service = ISecureExecutionService.Stub.asInterface(binder)
+            val remotePid = service.processStatus().getInt("pid")
+            Process.killProcess(remotePid)
+            assertTrue(firstDead.await(5, TimeUnit.SECONDS))
+
+            val rebound = CountDownLatch(1)
+            val secondConnection = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName?, newBinder: IBinder?) {
+                    rebound.countDown()
+                }
+
+                override fun onServiceDisconnected(name: ComponentName?) {}
+            }
+            assertTrue(context.bindService(
+                Intent(context, SecureExecutionService::class.java),
+                secondConnection,
+                Context.BIND_AUTO_CREATE,
+            ))
+            assertTrue(rebound.await(5, TimeUnit.SECONDS))
+            context.unbindService(secondConnection)
+        } finally {
+            context.unbindService(firstConnection)
+        }
+    }
+
+    private fun connectedLatch(latch: CountDownLatch) {
+        latch.countDown()
+    }
+}
