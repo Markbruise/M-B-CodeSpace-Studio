@@ -82,12 +82,16 @@ are blocked, and no JavaScript bridge is exposed. Preview console messages are
 available in the Terminal panel; it is not an operating-system shell and has
 no command prompt. The `ExecutionEngine` contract defines bounded requests,
 streamed output, input, stop, exit reporting, and wall-time/CPU/memory/output
-limits for future process adapters, but no process adapter is enabled. An
-Android-UID subprocess would have access to app-private data, while an
-isolated process cannot access project files without a separately verified
-broker/sandbox. Shell, Node.js, package managers, and other language runtimes
-remain unsupported until isolation, resource limits, and lifecycle behavior
-pass on-device validation.
+limits for future process adapters, but no process adapter is enabled. The
+Phase 2B.9 foundation adds a private `:execution` Android service process,
+same-UID caller checks, process-death binding recovery, session cancellation,
+timeout/output policy, and an explicit project-file broker. This app-UID
+process boundary is **not** described as a security sandbox; it is a process
+boundary with a broker, not an OS/container security boundary. Broker grants
+are session-bound, project-bound, permission-bound, expiring, revocable, and
+subject to canonical-path and file-size checks. Shell, Node.js, package
+managers, and other language runtimes remain unsupported until stronger
+isolation and enforced OS resource controls pass on-device validation.
 
 The preview enforces 1 MiB per HTML entry, 2 MiB per asset, 256 resource
 requests, and 16 MiB of assets per load. These are input bounds, not a memory

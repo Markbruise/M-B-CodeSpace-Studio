@@ -20,6 +20,11 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_file_paths" />
         </provider>
+        <service
+            android:name=".SecureExecutionService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":execution" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
