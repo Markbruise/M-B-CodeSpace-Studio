@@ -27,8 +27,32 @@ adb shell dumpsys activity activities | grep -F 'com.markbruise.codespace/.MainA
 
 echo "M-B CodeSpace Studio startup smoke test PASSED."
 
-echo "Running Android instrumentation tests on this API level..."
-./gradlew --no-daemon connectedDebugAndroidTest --stacktrace
+echo "Preparing a clean install for Android instrumentation..."
+# The startup smoke install and Gradle's test install can use different signing
+# contexts. Remove both packages so PackageManager cannot reject an update.
+adb uninstall com.markbruise.codespace >/dev/null 2>&1 || true
+adb uninstall com.markbruise.codespace.test >/dev/null 2>&1 || true
+
+echo "Installing the app and instrumentation APKs..."
+./gradlew --no-daemon :app:installDebug :app:installDebugAndroidTest --stacktrace
+
+echo "Discovering the installed instrumentation runner..."
+instrumentation_component="$(adb shell pm list instrumentation | tr -d '\r' | sed -n 's/^instrumentation:\([^ ]*\).*target=com.markbruise.codespace.*/\1/p' | head -n 1)"
+if [ -z "$instrumentation_component" ]; then
+    echo "::error::Could not discover the app instrumentation runner."
+    adb shell pm list instrumentation
+    exit 1
+fi
+echo "Running $instrumentation_component directly (avoids the API 21 Gradle output collector bug)..."
+instrumentation_output="$(adb shell am instrument -w -r "$instrumentation_component" 2>&1)" || {
+    printf '%s\n' "$instrumentation_output"
+    exit 1
+}
+printf '%s\n' "$instrumentation_output"
+if ! printf '%s\n' "$instrumentation_output" | grep -Eq 'OK \([0-9]+ tests?\)|INSTRUMENTATION_CODE: -1'; then
+    echo "::error::Instrumentation runner did not report a successful test result."
+    exit 1
+fi
 
 echo "M-B CodeSpace Studio startup and instrumentation tests PASSED."
 
