@@ -28,7 +28,8 @@ class EditorPerformanceBaselineTest {
                         (SystemClock.elapsedRealtimeNanos() - loadStart) / 1_000_000.0
 
                     val editStart = SystemClock.elapsedRealtimeNanos()
-                    editor.insertText("y", size / 2)
+                    editor.setSelection(size / 2, size / 2)
+                    editor.insertText("y", 1)
                     val editMillis =
                         (SystemClock.elapsedRealtimeNanos() - editStart) / 1_000_000.0
 
