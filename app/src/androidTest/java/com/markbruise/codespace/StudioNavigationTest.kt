@@ -2,6 +2,9 @@ package com.markbruise.codespace
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.os.Debug
+import android.os.SystemClock
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -573,6 +576,47 @@ class StudioNavigationTest {
             assertEquals("const count = 1", current.text.toString())
             current.release()
         }
+    }
+
+    @Test
+    fun editorPerformanceSmokeRecordsLoadEditAndMemoryBaseline() {
+        var editor: CodeEditor? = null
+        composeRule.setContent {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { context ->
+                    CodeEditor(context).apply {
+                        setEditorLanguage(StudioCodeLanguage(StudioFileLanguage.PLAIN_TEXT))
+                        editor = this
+                    }
+                },
+            )
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) { editor != null }
+
+        val measurements = mutableListOf<String>()
+        val sizes = listOf(1_024, 64 * 1_024, 256 * 1_024, 512 * 1_024)
+        composeRule.runOnIdle {
+            val current = checkNotNull(editor)
+            for (size in sizes) {
+                val source = buildString(size) { repeat(size) { append('x') } }
+                val loadStart = SystemClock.elapsedRealtimeNanos()
+                current.setText(source)
+                val loadMillis = (SystemClock.elapsedRealtimeNanos() - loadStart) / 1_000_000.0
+
+                val editStart = SystemClock.elapsedRealtimeNanos()
+                current.insertText("y", size / 2)
+                val editMillis = (SystemClock.elapsedRealtimeNanos() - editStart) / 1_000_000.0
+                assertEquals(size + 1, current.text.length)
+
+                val memoryInfo = Debug.MemoryInfo()
+                Debug.getMemoryInfo(memoryInfo)
+                measurements += "chars=$size loadMs=$loadMillis editMs=$editMillis pssKb=${memoryInfo.totalPss}"
+            }
+            current.release()
+        }
+        Log.i("MBCS_PERF_BASELINE", measurements.joinToString(separator = " | "))
+        assertEquals(sizes.size, measurements.size)
     }
 
     private fun findCodeEditor(view: View): CodeEditor? {
