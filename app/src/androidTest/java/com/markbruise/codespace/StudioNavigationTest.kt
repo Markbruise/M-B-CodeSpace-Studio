@@ -586,7 +586,7 @@ class StudioNavigationTest {
                 modifier = Modifier.fillMaxSize(),
                 factory = { context ->
                     CodeEditor(context).apply {
-                        setEditorLanguage(StudioCodeLanguage(StudioFileLanguage.PYTHON))
+                        setEditorLanguage(StudioCodeLanguage(StudioFileLanguage.PLAIN_TEXT))
                         editor = this
                     }
                 },
