@@ -8,11 +8,18 @@ import android.os.Bundle
 import android.os.DeadObjectException
 import android.os.IBinder
 import android.os.RemoteException
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
 
 enum class ProjectFilePermission {
     READ,
@@ -22,6 +29,8 @@ enum class ProjectFilePermission {
 data class ExecutionFileGrant(
     val sessionId: String,
     val projectName: String,
+    val callerUid: Int,
+    val projectCanonicalPath: String?,
     val permissions: Set<ProjectFilePermission>,
     val expiresAtMillis: Long,
 )
@@ -30,6 +39,7 @@ class ExecutionPermissionPolicy(
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
     private val grants = ConcurrentHashMap<String, ExecutionFileGrant>()
+    private val grantLock = Any()
 
     fun grant(
         sessionId: String,
@@ -44,10 +54,52 @@ class ExecutionPermissionPolicy(
         val grant = ExecutionFileGrant(
             sessionId = sessionId,
             projectName = projectName,
+            callerUid = -1,
+            projectCanonicalPath = null,
             permissions = permissions.toSet(),
             expiresAtMillis = nowMillis() + ttlMillis,
         )
-        grants[sessionId] = grant
+        synchronized(grantLock) {
+            grants[sessionId]?.takeIf { it.expiresAtMillis <= nowMillis() }?.let {
+                grants.remove(sessionId)
+            }
+            if (grants.putIfAbsent(sessionId, grant) != null) {
+                throw SecurityException("The session identifier is already in use.")
+            }
+        }
+        return grant
+    }
+
+    fun grantVerified(
+        sessionId: String,
+        callerUid: Int,
+        projectName: String,
+        projectCanonicalPath: String,
+        permissions: Set<ProjectFilePermission>,
+        ttlMillis: Long,
+    ): ExecutionFileGrant {
+        require(sessionId.isNotBlank())
+        require(callerUid >= 0)
+        require(projectName.isNotBlank() && '/' !in projectName && '\\' !in projectName)
+        require(projectCanonicalPath.isNotBlank())
+        require(permissions.isNotEmpty())
+        require(ttlMillis in 1_000L..300_000L)
+        val grant = ExecutionFileGrant(
+            sessionId = sessionId,
+            projectName = projectName,
+            callerUid = callerUid,
+            projectCanonicalPath = projectCanonicalPath,
+            permissions = permissions.toSet(),
+            expiresAtMillis = nowMillis() + ttlMillis,
+        )
+        synchronized(grantLock) {
+            grants[sessionId]?.takeIf { it.expiresAtMillis <= nowMillis() }?.let {
+                grants.remove(sessionId)
+            }
+            if (grants.putIfAbsent(sessionId, grant) != null) {
+                throw SecurityException("The session identifier is already in use.")
+            }
+        }
         return grant
     }
 
@@ -58,11 +110,35 @@ class ExecutionPermissionPolicy(
         relativePath: String,
     ) {
         val grant = grants[sessionId] ?: throw SecurityException("No execution file grant exists.")
-        if (grant.expiresAtMillis < nowMillis()) {
+        if (grant.expiresAtMillis <= nowMillis()) {
             grants.remove(sessionId)
             throw SecurityException("The execution file grant has expired.")
         }
         if (grant.projectName != projectName || permission !in grant.permissions) {
+            throw SecurityException("The execution file grant does not authorize this operation.")
+        }
+        requireRelativeProjectPath(relativePath)
+    }
+
+    fun authorizeVerified(
+        sessionId: String,
+        callerUid: Int,
+        projectName: String,
+        projectCanonicalPath: String,
+        permission: ProjectFilePermission,
+        relativePath: String,
+    ) {
+        val grant = grants[sessionId] ?: throw SecurityException("No execution file grant exists.")
+        val now = nowMillis()
+        if (grant.expiresAtMillis <= now) {
+            grants.remove(sessionId)
+            throw SecurityException("The execution file grant has expired.")
+        }
+        if (grant.callerUid != callerUid ||
+            grant.projectName != projectName ||
+            grant.projectCanonicalPath != projectCanonicalPath ||
+            permission !in grant.permissions
+        ) {
             throw SecurityException("The execution file grant does not authorize this operation.")
         }
         requireRelativeProjectPath(relativePath)
@@ -102,11 +178,106 @@ class BoundedExecutionOutput(
             return text
         }
         truncated = true
-        return if (remaining > 0) String(incoming.copyOfRange(0, remaining), Charsets.UTF_8) else null
+        if (remaining <= 0) return null
+        var prefixLength = remaining
+        val decoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        var safeText: String? = null
+        while (prefixLength > 0) {
+            try {
+                safeText = decoder.decode(ByteBuffer.wrap(incoming, 0, prefixLength)).toString()
+                break
+            } catch (_: java.nio.charset.CharacterCodingException) {
+                prefixLength--
+                decoder.reset()
+            }
+        }
+        val safeBytes = safeText?.toByteArray(Charsets.UTF_8)?.size ?: 0
+        if (safeBytes == 0) return null
+        bytes += safeBytes
+        return safeText
     }
 
     @Synchronized
     fun isTruncated(): Boolean = truncated
+}
+
+object ExecutionFileBroker {
+    fun readBounded(file: File, maximumBytes: Int): ByteArray {
+        require(maximumBytes >= 0)
+        if (!file.isFile) throw IOException("The project file does not exist.")
+        val lengthBefore = file.length()
+        if (lengthBefore < 0 || lengthBefore > maximumBytes.toLong()) {
+            throw IOException("The project file exceeds the broker size limit.")
+        }
+        val modifiedBefore = file.lastModified()
+        val buffer = ByteArrayOutputStream(maximumBytes.coerceAtMost(lengthBefore.toInt()))
+        var readCount = 0
+        FileInputStream(file).use { input ->
+            val chunk = ByteArray(minOf(8 * 1024, maximumBytes + 1))
+            while (readCount <= maximumBytes) {
+                val remaining = maximumBytes + 1 - readCount
+                if (remaining <= 0) break
+                val count = input.read(chunk, 0, minOf(chunk.size, remaining))
+                if (count < 0) break
+                if (count == 0) continue
+                readCount += count
+                if (readCount > maximumBytes) {
+                    throw IOException("The project file exceeds the broker size limit.")
+                }
+                buffer.write(chunk, 0, count)
+            }
+        }
+        val lengthAfter = file.length()
+        val modifiedAfter = file.lastModified()
+        if (lengthBefore != lengthAfter ||
+            modifiedBefore != modifiedAfter ||
+            lengthAfter != readCount.toLong()
+        ) {
+            throw IOException("The project file changed while it was being read.")
+        }
+        val bytes = buffer.toByteArray()
+        try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+        } catch (error: java.nio.charset.CharacterCodingException) {
+            throw IOException("The project file is not valid UTF-8.")
+        }
+        return bytes
+    }
+
+    fun writeAtomically(file: File, bytes: ByteArray) {
+        val parent = file.parentFile
+            ?: throw IOException("The project file has no parent directory.")
+        if (!parent.exists() && !parent.mkdirs()) {
+            throw IOException("Could not create the project file parent directory.")
+        }
+        if (!parent.isDirectory) throw IOException("The project file parent is not a directory.")
+        val temporary = File.createTempFile(".${file.name}.", ".tmp", parent)
+        try {
+            FileOutputStream(temporary).use { output ->
+                output.write(bytes)
+                output.fd.sync()
+                output.flush()
+            }
+            if (temporary.length() != bytes.size.toLong()) {
+                throw IOException("The temporary project file write was incomplete.")
+            }
+            if (file.exists() && file.isDirectory) {
+                throw IOException("The project file target is a directory.")
+            }
+            if (!temporary.renameTo(file)) {
+                throw IOException("Could not replace the authorized project file.")
+            }
+        } finally {
+            if (temporary.exists() && !temporary.delete()) {
+                temporary.deleteOnExit()
+            }
+        }
+    }
 }
 
 object ExecutionCapabilityPolicy {
@@ -172,18 +343,27 @@ class SecureExecutionEngine(private val context: Context) : ExecutionEngine {
     private val connectionLock = Any()
     private var service: ISecureExecutionService? = null
     private var bound = false
+    private var bindRequested = false
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             synchronized(connectionLock) {
                 binder ?: return
-                binder.linkToDeath({
-                    synchronized(connectionLock) {
-                        service = null
-                        bound = false
-                    }
-                }, 0)
-                service = ISecureExecutionService.Stub.asInterface(binder)
+                try {
+                    binder.linkToDeath({
+                        synchronized(connectionLock) {
+                            service = null
+                            bound = false
+                            bindRequested = false
+                        }
+                    }, 0)
+                    service = ISecureExecutionService.Stub.asInterface(binder)
+                    bound = service != null
+                } catch (_: RemoteException) {
+                    service = null
+                    bound = false
+                    bindRequested = false
+                }
             }
         }
 
@@ -191,28 +371,58 @@ class SecureExecutionEngine(private val context: Context) : ExecutionEngine {
             synchronized(connectionLock) {
                 service = null
                 bound = false
+                bindRequested = false
             }
         }
     }
 
     suspend fun bind(): Boolean = withContext(Dispatchers.Main) {
-        if (bound) return@withContext service != null
+        synchronized(connectionLock) {
+            if (bound && service != null) return@synchronized true
+        }
         val intent = Intent(context, SecureExecutionService::class.java)
         val result = try {
             context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
         } catch (_: RuntimeException) {
             false
         }
-        bound = result
-        if (result) {
+        if (!result) {
+            synchronized(connectionLock) {
+                bindRequested = false
+                bound = false
+                service = null
+            }
+            return@withContext false
+        }
+        bindRequested = true
+        try {
             withTimeout(5_000) {
-                while (service == null) {
+                while (true) {
+                    synchronized(connectionLock) {
+                        if (service != null) return@withTimeout
+                    }
                     withContext(Dispatchers.IO) { Thread.sleep(10) }
                 }
-                Unit
             }
+        } catch (_: TimeoutCancellationException) {
+            synchronized(connectionLock) {
+                service = null
+                bound = false
+            }
+            if (bindRequested) {
+                try {
+                    context.unbindService(connection)
+                } catch (_: IllegalArgumentException) {
+                }
+            }
+            bindRequested = false
+            return@withContext false
         }
-        bound && service != null
+        synchronized(connectionLock) {
+            val connected = bound && service != null
+            if (!connected) bindRequested = false
+            connected
+        }
     }
 
     override suspend fun start(
@@ -232,8 +442,14 @@ class SecureExecutionEngine(private val context: Context) : ExecutionEngine {
     }
 
     fun unbind() {
-        if (bound) context.unbindService(connection)
         synchronized(connectionLock) {
+            if (bindRequested) {
+                try {
+                    context.unbindService(connection)
+                } catch (_: IllegalArgumentException) {
+                }
+            }
+            bindRequested = false
             bound = false
             service = null
         }

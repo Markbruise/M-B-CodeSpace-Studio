@@ -84,6 +84,46 @@ class SecureExecutionInstrumentationTest {
     }
 
     @Test
+    fun executionServiceNeverCreatesSessionOrGrantForUnsupportedCapability() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val connected = CountDownLatch(1)
+        var service: ISecureExecutionService? = null
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                service = ISecureExecutionService.Stub.asInterface(binder)
+                connected.countDown()
+            }
+            override fun onServiceDisconnected(name: ComponentName?) {
+                service = null
+            }
+        }
+        assertTrue(context.bindService(
+            Intent(context, SecureExecutionService::class.java),
+            connection,
+            Context.BIND_AUTO_CREATE,
+        ))
+        try {
+            assertTrue(connected.await(5, TimeUnit.SECONDS))
+            val remote = checkNotNull(service)
+            val limits = android.os.Bundle().apply {
+                putLong("timeoutMillis", 1_000)
+                putLong("maximumOutputBytes", 4_096)
+            }
+            val first = remote.createExecutionSession("duplicate-id", "Project", "shell", "", limits)
+            val second = remote.createExecutionSession("duplicate-id", "Project", "shell", "", limits)
+            assertEquals(false, first.getBoolean("success"))
+            assertEquals(false, second.getBoolean("success"))
+            val status = remote.processStatus()
+            assertEquals(0, status.getInt("activeSessions"))
+            assertEquals(0, status.getInt("activeGrants"))
+            val deniedRead = remote.readProjectFile("duplicate-id", "Project", "src/main.kt")
+            assertEquals(false, deniedRead.getBoolean("success"))
+        } finally {
+            context.unbindService(connection)
+        }
+    }
+
+    @Test
     fun executionServiceProcessDeathCanBeDetectedAndRebound() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val firstConnected = CountDownLatch(1)

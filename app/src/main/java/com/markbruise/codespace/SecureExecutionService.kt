@@ -8,7 +8,6 @@ import android.os.IBinder
 import android.os.Process
 import java.io.File
 import java.io.IOException
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 class SecureExecutionService : Service() {
@@ -23,7 +22,7 @@ class SecureExecutionService : Service() {
             workingDirectory: String,
             limits: Bundle,
         ): Bundle {
-            if (Process.myUid() != Binder.getCallingUid()) {
+            if (!callerIsVerified()) {
                 return failureBundle("Unauthorized caller.")
             }
             val validation = validateSessionRequest(
@@ -45,26 +44,31 @@ class SecureExecutionService : Service() {
             projectName: String,
             relativePath: String,
         ): Bundle {
-            if (Process.myUid() != Binder.getCallingUid()) {
+            val callerUid = Binder.getCallingUid()
+            if (!callerIsVerified()) {
                 return failureBundle("Unauthorized caller.")
             }
             return try {
-                permissionPolicy.authorize(
+                authorizeSession(sessionId, callerUid, projectName)
+                val project = resolveProject(projectName)
+                permissionPolicy.authorizeVerified(
                     sessionId,
+                    callerUid,
                     projectName,
+                    project.canonicalPath,
                     ProjectFilePermission.READ,
                     relativePath,
                 )
-                val project = resolveProject(projectName)
                 val file = resolveFile(project, relativePath)
-                if (!file.isFile) throw IOException("The project file does not exist.")
-                val bytes = file.readBytes()
-                if (bytes.size > MAX_BROKER_FILE_BYTES) {
-                    throw IOException("The project file exceeds the broker size limit.")
-                }
+                val bytes = ExecutionFileBroker.readBounded(file, MAX_BROKER_FILE_BYTES)
+                val contents = Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(bytes))
+                    .toString()
                 Bundle().apply {
                     putBoolean("success", true)
-                    putString("contents", bytes.toString(Charsets.UTF_8))
+                    putString("contents", contents)
                 }
             } catch (error: Exception) {
                 failureBundle(error.message ?: "Project file access was rejected.")
@@ -77,31 +81,27 @@ class SecureExecutionService : Service() {
             relativePath: String,
             contents: String,
         ): Bundle {
-            if (Process.myUid() != Binder.getCallingUid()) {
+            val callerUid = Binder.getCallingUid()
+            if (!callerIsVerified()) {
                 return failureBundle("Unauthorized caller.")
             }
             return try {
-                permissionPolicy.authorize(
-                    sessionId,
-                    projectName,
-                    ProjectFilePermission.WRITE,
-                    relativePath,
-                )
                 val bytes = contents.toByteArray(Charsets.UTF_8)
                 if (bytes.size > MAX_BROKER_FILE_BYTES) {
                     throw IOException("The project file exceeds the broker size limit.")
                 }
+                authorizeSession(sessionId, callerUid, projectName)
                 val project = resolveProject(projectName)
+                permissionPolicy.authorizeVerified(
+                    sessionId,
+                    callerUid,
+                    projectName,
+                    project.canonicalPath,
+                    ProjectFilePermission.WRITE,
+                    relativePath,
+                )
                 val file = resolveFile(project, relativePath)
-                val temporary = File(file.parentFile, ".${file.name}.${UUID.randomUUID()}.tmp")
-                try {
-                    temporary.writeBytes(bytes)
-                    if (!temporary.renameTo(file)) {
-                        throw IOException("Could not replace the authorized project file.")
-                    }
-                } finally {
-                    if (temporary.exists()) temporary.delete()
-                }
+                ExecutionFileBroker.writeAtomically(file, bytes)
                 Bundle().apply { putBoolean("success", true) }
             } catch (error: Exception) {
                 failureBundle(error.message ?: "Project file access was rejected.")
@@ -109,22 +109,35 @@ class SecureExecutionService : Service() {
         }
 
         override fun cancelExecutionSession(sessionId: String) {
-            sessions[sessionId]?.cancelled = true
-            permissionPolicy.revoke(sessionId)
+            if (!callerIsVerified()) return
+            val callerUid = Binder.getCallingUid()
+            val session = sessions[sessionId]
+            if (session?.callerUid == callerUid) {
+                session.cancelled = true
+                permissionPolicy.revoke(sessionId)
+            }
         }
 
         override fun cleanupExecutionSession(sessionId: String) {
-            sessions.remove(sessionId)
-            permissionPolicy.revoke(sessionId)
+            if (!callerIsVerified()) return
+            val callerUid = Binder.getCallingUid()
+            val session = sessions[sessionId]
+            if (session?.callerUid == callerUid) {
+                sessions.remove(sessionId)
+                permissionPolicy.revoke(sessionId)
+            }
         }
 
-        override fun processStatus(): Bundle =
-            Bundle().apply {
+        override fun processStatus(): Bundle {
+            if (!callerIsVerified()) return failureBundle("Unauthorized caller.")
+            return Bundle().apply {
+                putBoolean("success", true)
                 putBoolean("ready", true)
                 putInt("activeSessions", sessions.size)
                 putInt("activeGrants", permissionPolicy.grantCount())
                 putInt("pid", Process.myPid())
             }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -137,6 +150,7 @@ class SecureExecutionService : Service() {
         limits: Bundle,
     ): String? {
         if (sessionId.isBlank()) return "A session identifier is required."
+        if (sessions.containsKey(sessionId)) return "The session identifier is already in use."
         if (projectName.isBlank() || '/' in projectName || '\\' in projectName) {
             return "The project name is invalid."
         }
@@ -155,8 +169,7 @@ class SecureExecutionService : Service() {
         ) {
             return "Execution limits are outside the supported bounds."
         }
-        if (capability != "none") return null
-        return null
+        return "Execution capability '$capability' is unsupported."
     }
 
     private fun resolveProject(projectName: String): File {
@@ -171,6 +184,25 @@ class SecureExecutionService : Service() {
             throw SecurityException("The project is outside the broker root.")
         }
         return project
+    }
+
+    private fun callerIsVerified(): Boolean =
+        Process.myUid() == Binder.getCallingUid()
+
+    private fun authorizeSession(
+        sessionId: String,
+        callerUid: Int,
+        projectName: String,
+    ) {
+        val session = sessions[sessionId]
+            ?: throw SecurityException("The execution session does not exist.")
+        if (session.callerUid != callerUid ||
+            session.projectName != projectName ||
+            session.cancelled ||
+            session.expiresAtMillis <= System.currentTimeMillis()
+        ) {
+            throw SecurityException("The execution session is unauthorized or expired.")
+        }
     }
 
     private fun resolveFile(project: File, relativePath: String): File {
@@ -192,7 +224,9 @@ class SecureExecutionService : Service() {
     private data class ExecutionSessionState(
         val sessionId: String,
         val projectName: String,
+        val callerUid: Int,
         val timeoutMillis: Long,
+        val expiresAtMillis: Long,
         var cancelled: Boolean = false,
     )
 
