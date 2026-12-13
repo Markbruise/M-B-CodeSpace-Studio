@@ -156,6 +156,50 @@ class StudioNavigationTest {
     }
 
     @Test
+    fun editorRecoverySurvivesActivityRecreationAndCanBeSaved() {
+        val fileName = "recovery-e2e-${System.currentTimeMillis()}.txt"
+        val editedText = "Unsaved work survives workspace recreation."
+        val store = (composeRule.activity.application as StudioApplication).projectStore
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("main.py").fetchSemanticsNodes().isNotEmpty()
+        }
+        if (composeRule.activity.resources.configuration.screenWidthDp < 710) {
+            composeRule.onNodeWithContentDescription("Open file tools").performClick()
+        }
+        composeRule.onNodeWithText("+ File").performClick()
+        composeRule.onNodeWithText("File name or path").performTextInput(fileName)
+        composeRule.onNodeWithText("Create").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText(fileName).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.runOnIdle {
+            val editor = findCodeEditor(composeRule.activity.window.decorView)
+                ?: error("The native editor was not attached.")
+            editor.setText(editedText)
+        }
+
+        composeRule.waitUntil(timeoutMillis = 8_000) {
+            store.readRecovery(fileName) == editedText
+        }
+
+        composeRule.activityRule.scenario.recreate()
+
+        composeRule.waitUntil(timeoutMillis = 8_000) {
+            val editor = findCodeEditor(composeRule.activity.window.decorView)
+            editor?.text?.toString() == editedText
+        }
+
+        composeRule.onNodeWithText("Save file").performClick()
+        composeRule.waitUntil(timeoutMillis = 8_000) {
+            store.readFile(fileName) == editedText && store.readRecovery(fileName) == null
+        }
+        assertEquals(editedText, store.readFile(fileName))
+        assertEquals(null, store.readRecovery(fileName))
+    }
+
+    @Test
     fun localProjectCanBeCreated() {
         val store = (composeRule.activity.application as StudioApplication).projectStore
         val originalProject = store.activeProject()
