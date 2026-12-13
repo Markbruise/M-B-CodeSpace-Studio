@@ -49,8 +49,14 @@ instrumentation_output="$(adb shell am instrument -w -r "$instrumentation_compon
     exit 1
 }
 printf '%s\n' "$instrumentation_output"
-if ! printf '%s\n' "$instrumentation_output" | grep -Eq 'OK \([0-9]+ tests?\)|INSTRUMENTATION_CODE: -1'; then
-    echo "::error::Instrumentation runner did not report a successful test result."
+# AndroidJUnitRunner reports -1 when any test fails. Require an explicit
+# successful JUnit summary and reject every non-zero instrumentation code.
+if printf '%s\n' "$instrumentation_output" | grep -Eq 'INSTRUMENTATION_CODE: -[1-9][0-9]*'; then
+    echo "::error::Android instrumentation reported a failure."
+    exit 1
+fi
+if ! printf '%s\n' "$instrumentation_output" | grep -Eq 'OK \([0-9]+ tests?\)'; then
+    echo "::error::Instrumentation runner did not report an explicit successful JUnit summary."
     exit 1
 fi
 
