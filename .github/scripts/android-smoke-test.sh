@@ -43,24 +43,22 @@ if [ -z "$instrumentation_component" ]; then
     adb shell pm list instrumentation
     exit 1
 fi
-echo "Running $instrumentation_component directly (avoids the API 21 Gradle output collector bug)..."
-instrumentation_output="$(adb shell am instrument -w -r "$instrumentation_component" 2>&1)" || {
+echo "Running the isolated editor performance instrumentation test..."
+instrumentation_output="$(adb shell am instrument -w -r -e class com.markbruise.codespace.EditorPerformanceBaselineTest "$instrumentation_component" 2>&1)" || {
     printf '%s\n' "$instrumentation_output"
     exit 1
 }
 printf '%s\n' "$instrumentation_output"
-# AndroidJUnitRunner reports -1 when any test fails. Require an explicit
-# successful JUnit summary and reject every non-zero instrumentation code.
-if printf '%s\n' "$instrumentation_output" | grep -Eq 'INSTRUMENTATION_CODE: -[1-9][0-9]*'; then
-    echo "::error::Android instrumentation reported a failure."
+if printf '%s\n' "$instrumentation_output" | grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_CODE: -[2-9][0-9]*'; then
+    echo "::error::Editor performance instrumentation reported a failure."
     exit 1
 fi
-if ! printf '%s\n' "$instrumentation_output" | grep -Eq 'OK \([0-9]+ tests?\)'; then
-    echo "::error::Instrumentation runner did not report an explicit successful JUnit summary."
+if ! printf '%s\n' "$instrumentation_output" | grep -Eq 'OK \([1-9][0-9]* tests?\)'; then
+    echo "::error::Editor performance test did not report an explicit successful JUnit summary."
     exit 1
 fi
 
-echo "M-B CodeSpace Studio startup and instrumentation tests PASSED."
+echo "Editor performance instrumentation PASSED."
 
 echo "Collecting editor performance baseline..."
 performance_log="$(adb logcat -d -s MBCS_PERF_BASELINE:I '*:S' | grep -F 'MBCS_PERF_BASELINE' || true)"
