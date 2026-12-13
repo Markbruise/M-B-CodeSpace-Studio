@@ -62,16 +62,23 @@ echo "Editor performance instrumentation PASSED."
 
 echo "Collecting editor performance baseline..."
 performance_log="$(adb logcat -d -s MBCS_PERF_BASELINE:I '*:S' | grep -F 'MBCS_PERF_BASELINE' || true)"
+adaptive_performance_log="$(adb logcat -d -s MBCS_PERF_ADAPTIVE:I '*:S' | grep -F 'MBCS_PERF_ADAPTIVE' || true)"
 if [ -z "$performance_log" ]; then
     echo "::error::Editor performance instrumentation produced no MBCS_PERF_BASELINE log output."
     exit 1
 fi
 printf '%s\n' "$performance_log"
+if [ -n "$adaptive_performance_log" ]; then
+  printf '%s\n' "$adaptive_performance_log"
+fi
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     {
         echo "### Editor performance baseline"
         echo '```text'
         printf '%s\n' "$performance_log"
+        if [ -n "$adaptive_performance_log" ]; then
+          printf '%s\n' "$adaptive_performance_log"
+        fi
         echo '```'
     } >> "$GITHUB_STEP_SUMMARY"
 fi

@@ -1,7 +1,11 @@
 package com.markbruise.codespace
 
 import android.net.Uri
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
 import android.view.KeyEvent
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.key
@@ -56,6 +60,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,6 +110,8 @@ fun WorkspaceScreen(
     val tabs = remember { mutableStateListOf<String>() }
     val contents = remember { mutableStateMapOf<String, String>() }
     val dirtyFiles = remember { mutableStateListOf<String>() }
+    var documentRevision by remember { mutableIntStateOf(0) }
+    var flushActiveEditorSnapshot: (() -> Unit)? = null
     var activeFile by rememberSaveable { mutableStateOf(store.activeFile()) }
     var projectName by rememberSaveable { mutableStateOf(store.activeProject()) }
     var isDirty by rememberSaveable { mutableStateOf(false) }
@@ -193,6 +202,7 @@ fun WorkspaceScreen(
     }
 
     fun openFile(name: String) {
+        if (activeFile != name) flushActiveEditorSnapshot?.invoke()
         if (contents.containsKey(name)) {
             if (name !in tabs) tabs.add(name)
             activeFile = name
@@ -347,7 +357,11 @@ fun WorkspaceScreen(
     }
 
     fun saveActiveFile() {
-        activeFile?.let { saveFile(it) }
+        flushActiveEditorSnapshot?.invoke()
+        scope.launch {
+            delay(20)
+            activeFile?.let { saveFile(it) }
+        }
     }
 
     suspend fun refreshProjectTree() {
@@ -360,6 +374,7 @@ fun WorkspaceScreen(
     }
 
     fun closeFile(name: String, discardChanges: Boolean = false) {
+        if (activeFile == name) flushActiveEditorSnapshot?.invoke()
         if (name in dirtyFiles && !discardChanges) {
             closeConfirmation = name
             return
@@ -386,6 +401,7 @@ fun WorkspaceScreen(
     }
 
     fun loadProject(name: String, create: Boolean = false, onLoaded: (() -> Unit)? = null) {
+        flushActiveEditorSnapshot?.invoke()
         if (isLoading) {
             errorMessage = "Wait for the current project to finish opening first."
             return
@@ -476,6 +492,48 @@ fun WorkspaceScreen(
         onUnsavedStateChanged(dirtyFiles.isNotEmpty())
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, projectName) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
+                val recoverySnapshot = dirtyFiles.toList().mapNotNull { name ->
+                    contents[name]?.let { name to it }
+                }
+                scope.launch {
+                    for ((name, value) in recoverySnapshot) {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                storageMutex.withLock { store.saveRecovery(name, value) }
+                            }
+                        } catch (error: IOException) {
+                            errorMessage = error.message ?: "Could not preserve $name."
+                        }
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    DisposableEffect(context, activeFile, dirtyFiles) {
+        val callbacks = object : ComponentCallbacks2 {
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+            override fun onLowMemory() = releaseInactiveCleanEditorBuffers(
+                contents,
+                dirtyFiles,
+                activeFile,
+            )
+            override fun onTrimMemory(level: Int) = releaseInactiveCleanEditorBuffers(
+                contents,
+                dirtyFiles,
+                activeFile,
+            )
+        }
+        context.registerComponentCallbacks(callbacks)
+        onDispose { context.unregisterComponentCallbacks(callbacks) }
+    }
+
     LaunchedEffect(importedProjectToOpen) {
         importedProjectToOpen?.let { name ->
             importedProjectToOpen = null
@@ -500,7 +558,7 @@ fun WorkspaceScreen(
         }
     }
 
-    LaunchedEffect(contents.toMap(), dirtyFiles.toList(), projectName, isLoading) {
+    LaunchedEffect(documentRevision, projectName, isLoading) {
         if (!isLoading && dirtyFiles.isNotEmpty()) {
             delay(600)
             for (name in dirtyFiles.toList()) {
@@ -516,7 +574,7 @@ fun WorkspaceScreen(
         }
     }
 
-    LaunchedEffect(contents.toMap(), dirtyFiles.toList(), projectName, isLoading) {
+    LaunchedEffect(documentRevision, projectName, isLoading) {
         if (!isLoading && dirtyFiles.isNotEmpty()) {
             delay(1800)
             for (name in dirtyFiles.toList()) {
@@ -693,10 +751,14 @@ fun WorkspaceScreen(
                                         contents[fileName] = value
                                         if (fileName !in dirtyFiles) dirtyFiles.add(fileName)
                                         isDirty = true
+                                        documentRevision++
                                     },
                                     onSave = { saveActiveFile() },
                                     onNewFile = ::requestNewFile,
                                     onClose = { closeFile(activeFile.orEmpty()) },
+                                    onRegisterFlush = { flush ->
+                                        flushActiveEditorSnapshot = flush
+                                    },
                                 )
                             }
                         }
@@ -1583,16 +1645,48 @@ private fun EditorSurface(
     onSave: () -> Unit,
     onNewFile: () -> Unit,
     onClose: () -> Unit,
+    onRegisterFlush: ((() -> Unit)?) -> Unit = {},
 ) {
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val editorScheme = remember(darkTheme) { studioEditorColorScheme(darkTheme) }
     var editor by remember { mutableStateOf<CodeEditor?>(null) }
+    var synchronizedValue by remember(fileName) { mutableStateOf(value) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val snapshotRunnable = remember(fileName) {
+        Runnable {
+            val current = editor
+            if (current != null) {
+                val snapshot = current.text.toString()
+                synchronizedValue = snapshot
+                onValueChange(snapshot)
+            }
+        }
+    }
     var showFindReplace by rememberSaveable { mutableStateOf(false) }
     var findText by rememberSaveable { mutableStateOf("") }
     var replaceText by rememberSaveable { mutableStateOf("") }
 
     DisposableEffect(editor) {
         onDispose { editor?.release() }
+    }
+    fun flushEditorSnapshot() {
+        mainHandler.removeCallbacks(snapshotRunnable)
+        snapshotRunnable.run()
+    }
+    fun requestSave() {
+        flushEditorSnapshot()
+        onSave()
+    }
+    fun requestClose() {
+        flushEditorSnapshot()
+        onClose()
+    }
+    DisposableEffect(fileName, onRegisterFlush) {
+        onRegisterFlush(::flushEditorSnapshot)
+        onDispose {
+            mainHandler.removeCallbacks(snapshotRunnable)
+            onRegisterFlush(null)
+        }
     }
 
     Column(
@@ -1604,9 +1698,9 @@ private fun EditorSurface(
                     return@onPreviewKeyEvent false
                 }
                 when (event.key) {
-                    Key.S -> { onSave(); true }
+                    Key.S -> { requestSave(); true }
                     Key.N -> { onNewFile(); true }
-                    Key.W -> { onClose(); true }
+                    Key.W -> { requestClose(); true }
                     Key.F -> { showFindReplace = true; true }
                     Key.Z -> { editor?.undo(); true }
                     Key.Y -> { editor?.redo(); true }
@@ -1619,7 +1713,7 @@ private fun EditorSurface(
                 .horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onSave) { Text("Save file") }
+            TextButton(onClick = ::requestSave) { Text("Save file") }
             TextButton(onClick = { editor?.undo() }, enabled = editor?.canUndo() == true) { Text("Undo") }
             TextButton(onClick = { editor?.redo() }, enabled = editor?.canRedo() == true) { Text("Redo") }
             TextButton(onClick = { showFindReplace = !showFindReplace }) { Text("Find / Replace") }
@@ -1687,9 +1781,9 @@ private fun EditorSurface(
                             false
                         } else {
                             when (keyCode) {
-                                KeyEvent.KEYCODE_S -> { onSave(); true }
+                                KeyEvent.KEYCODE_S -> { requestSave(); true }
                                 KeyEvent.KEYCODE_N -> { onNewFile(); true }
-                                KeyEvent.KEYCODE_W -> { onClose(); true }
+                                KeyEvent.KEYCODE_W -> { requestClose(); true }
                                 KeyEvent.KEYCODE_F -> { showFindReplace = true; true }
                                 KeyEvent.KEYCODE_Z -> { undo(); true }
                                 KeyEvent.KEYCODE_Y -> { redo(); true }
@@ -1702,14 +1796,18 @@ private fun EditorSurface(
                     subscribeEvent(
                         io.github.rosemoe.sora.event.ContentChangeEvent::class.java,
                     ) { _, _ ->
-                        onValueChange(text.toString())
+                        mainHandler.removeCallbacks(snapshotRunnable)
+                        mainHandler.postDelayed(snapshotRunnable, 80)
                     }
                     editor = this
                 }
             },
             update = { current ->
                 if (current.colorScheme !== editorScheme) current.setColorScheme(editorScheme)
-                if (current.text.toString() != value) current.setText(value)
+                if (synchronizedValue != value) {
+                    current.setText(value)
+                    synchronizedValue = value
+                }
                 editor = current
             },
         )
@@ -1911,6 +2009,18 @@ private fun previewEntryPoint(files: List<String>, activeFile: String?): String?
 }
 
 private const val MAX_EXECUTION_OUTPUT_LINES = 200
+
+internal fun releaseInactiveCleanEditorBuffers(
+    contents: MutableMap<String, String>,
+    dirtyFiles: List<String>,
+    activeFile: String?,
+) {
+    val dirty = dirtyFiles.toHashSet()
+    val retained = contents.keys.filterTo(mutableSetOf()) {
+        it == activeFile || it in dirty
+    }
+    (contents.keys - retained).forEach(contents::remove)
+}
 
 @Composable
 private fun MessageState(message: String) {
