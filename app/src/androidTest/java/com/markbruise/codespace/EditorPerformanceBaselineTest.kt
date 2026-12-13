@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.rosemoe.sora.widget.CodeEditor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EditorPerformanceBaselineTest {
@@ -27,8 +28,16 @@ class EditorPerformanceBaselineTest {
                     val loadMillis =
                         (SystemClock.elapsedRealtimeNanos() - loadStart) / 1_000_000.0
 
+                    val cursorColumn = size / 2
+                    assertTrue(cursorColumn >= 0)
+                    assertTrue(cursorColumn <= editor.text.length)
+
                     val editStart = SystemClock.elapsedRealtimeNanos()
-                    editor.setSelection(size / 2, size / 2)
+                    editor.setSelection(0, cursorColumn)
+                    val cursorPosition = editor.cursor.left()
+                    assertEquals(0, cursorPosition.line)
+                    assertEquals(cursorColumn, cursorPosition.column)
+                    assertTrue(cursorPosition.column <= editor.text.length)
                     editor.insertText("y", 1)
                     val editMillis =
                         (SystemClock.elapsedRealtimeNanos() - editStart) / 1_000_000.0
