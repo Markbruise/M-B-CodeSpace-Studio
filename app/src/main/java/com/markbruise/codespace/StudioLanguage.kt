@@ -60,11 +60,15 @@ class StudioCodeLanguage(private val fileLanguage: StudioFileLanguage) : EmptyLa
         extraArguments: Bundle,
     ) {
         val line = content.getLine(position.line)
-        val prefix = line.take(position.column.coerceAtMost(line.length))
-            .takeLastWhile { it.isLetterOrDigit() || it == '_' }
+        val end = position.column.coerceIn(0, line.length)
+        val start = (0 until end).lastOrNull { index ->
+            val char = line[index]
+            !char.isLetterOrDigit() && char != '_'
+        }?.plus(1) ?: 0
+        val prefix = line.subSequence(start, end)
         if (prefix.isEmpty()) return
         fileLanguage.keywords.asSequence()
-            .filter { it.startsWith(prefix, ignoreCase = true) }
+            .filter { it.regionMatches(0, prefix.toString(), 0, prefix.length, ignoreCase = true) }
             .take(MAX_COMPLETIONS)
             .forEach { keyword ->
                 publisher.addItem(SimpleCompletionItem(prefix.length, keyword))
@@ -88,6 +92,17 @@ class StudioCodeLanguage(private val fileLanguage: StudioFileLanguage) : EmptyLa
             state: CommentState,
             lineIndex: Int,
         ): LineTokenizeResult<CommentState, Span> {
+            if (language == StudioFileLanguage.PLAIN_TEXT ||
+                line.length > ADAPTIVE_ANALYSIS_LINE_LIMIT
+            ) {
+                val spans = listOf(
+                    SpanFactory.obtainNoExt(
+                        0,
+                        TextStyle.makeStyle(EditorColorScheme.TEXT_NORMAL),
+                    ),
+                )
+                return LineTokenizeResult(state, spans, spans)
+            }
             val spans = mutableListOf<Span>()
             var inComment = state.inBlockComment
             var index = 0
@@ -202,5 +217,6 @@ class StudioCodeLanguage(private val fileLanguage: StudioFileLanguage) : EmptyLa
 
     private companion object {
         const val MAX_COMPLETIONS = 32
+        const val ADAPTIVE_ANALYSIS_LINE_LIMIT = 4096
     }
 }
