@@ -19,24 +19,24 @@ class EditorPerformanceBaselineTest {
             val editor = CodeEditor(context)
             try {
                 editor.setEditorLanguage(StudioCodeLanguage(StudioFileLanguage.KOTLIN))
-                editor.setText("fun main() {\n")
-                editor.setSelection(0, 13)
+                editor.setText("fun main() {")
+                editor.setSelection(0, 12)
 
                 val editStart = SystemClock.elapsedRealtimeNanos()
                 repeat(100) { editor.insertText("x", 1) }
                 val editMillis =
                     (SystemClock.elapsedRealtimeNanos() - editStart) / 1_000_000.0
 
-                assertEquals(113, editor.text.length)
+                assertEquals(112, editor.text.length)
                 assertTrue(editor.text.toString().endsWith("x".repeat(100)))
-                assertEquals(113, editor.cursor.left().column)
+                assertEquals(112, editor.cursor.left().column)
 
                 assertTrue(editor.canUndo())
                 repeat(100) { if (editor.canUndo()) editor.undo() }
-                assertTrue(editor.text.length < 113)
+                assertTrue(editor.text.length < 112)
                 assertTrue(editor.canRedo())
                 repeat(100) { if (editor.canRedo()) editor.redo() }
-                assertTrue(editor.text.length >= 113)
+                assertTrue(editor.text.length >= 112)
 
                 val memoryInfo = Debug.MemoryInfo()
                 Debug.getMemoryInfo(memoryInfo)
