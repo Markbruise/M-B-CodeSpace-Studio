@@ -31,3 +31,19 @@ echo "Running Android instrumentation tests on this API level..."
 ./gradlew --no-daemon connectedDebugAndroidTest --stacktrace
 
 echo "M-B CodeSpace Studio startup and instrumentation tests PASSED."
+
+echo "Collecting editor performance baseline..."
+performance_log="$(adb logcat -d -s MBCS_PERF_BASELINE:I '*:S' | grep -F 'MBCS_PERF_BASELINE' || true)"
+if [ -z "$performance_log" ]; then
+    echo "::error::Editor performance instrumentation produced no MBCS_PERF_BASELINE log output."
+    exit 1
+fi
+printf '%s\n' "$performance_log"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+        echo "### Editor performance baseline"
+        echo '```text'
+        printf '%s\n' "$performance_log"
+        echo '```'
+    } >> "$GITHUB_STEP_SUMMARY"
+fi
