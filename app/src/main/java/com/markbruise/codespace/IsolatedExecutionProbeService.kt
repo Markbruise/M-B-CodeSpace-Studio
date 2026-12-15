@@ -77,6 +77,42 @@ class IsolatedExecutionProbeService : Service() {
                 putBoolean("appPrivatePathWritable", writable)
             }
         }
+        override fun probePrivateWorkspaceCreation(
+            filesPath: String,
+            cachePath: String,
+            probeId: String,
+        ): Bundle {
+            if (!isSafeWorkspaceProbeId(probeId) ||
+                !isExpectedAppPrivatePath(filesPath, filesDir.absolutePath) ||
+                !isExpectedAppPrivatePath(cachePath, cacheDir.absolutePath)
+            ) {
+                return invalidPathResult()
+            }
+
+            val filesProbe = File(filesPath, "isolated-workspace-probe-$probeId")
+            val cacheProbe = File(cachePath, "isolated-cache-probe-$probeId")
+            val filesCreated = try {
+                filesProbe.mkdir()
+            } catch (_: Exception) {
+                false
+            }
+            val cacheCreated = try {
+                cacheProbe.mkdir()
+            } catch (_: Exception) {
+                false
+            }
+            if (filesCreated) filesProbe.delete()
+            if (cacheCreated) cacheProbe.delete()
+
+            return Bundle().apply {
+                putBoolean("success", true)
+                putInt("uid", Process.myUid())
+                putInt("pid", Process.myPid())
+                putBoolean("filesWorkspaceCreated", filesCreated)
+                putBoolean("cacheWorkspaceCreated", cacheCreated)
+            }
+        }
+
         override fun consumeReadOnlyPipe(
             descriptor: ParcelFileDescriptor,
             maximumBytes: Int,
@@ -130,6 +166,13 @@ class IsolatedExecutionProbeService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
+
+    private fun isSafeWorkspaceProbeId(value: String): Boolean =
+        value.length in 1..48 && value.all { it.isLetterOrDigit() || it == '-' }
+
+    private fun isExpectedAppPrivatePath(candidate: String, expected: String): Boolean =
+        candidate.isNotBlank() && candidate.length <= MAX_PATH_LENGTH &&
+            candidate == expected && '\u0000' !in candidate
 
     private fun isValidProbePath(path: String): Boolean =
         path.isNotBlank() && path.length <= MAX_PATH_LENGTH && '\u0000' !in path
