@@ -1792,7 +1792,7 @@ private fun EditorSurface(
                         }
                     }
                     setColorScheme(editorScheme)
-                    setText(value)
+                    setEditorTextWhenLayoutReady(this, value)
                     subscribeEvent(
                         io.github.rosemoe.sora.event.ContentChangeEvent::class.java,
                     ) { _, _ ->
@@ -1805,8 +1805,9 @@ private fun EditorSurface(
             update = { current ->
                 if (current.colorScheme !== editorScheme) current.setColorScheme(editorScheme)
                 if (synchronizedValue != value) {
-                    current.setText(value)
-                    synchronizedValue = value
+                    setEditorTextWhenLayoutReady(current, value) {
+                        synchronizedValue = value
+                    }
                 }
                 editor = current
             },
@@ -2009,6 +2010,35 @@ private fun previewEntryPoint(files: List<String>, activeFile: String?): String?
 }
 
 private const val MAX_EXECUTION_OUTPUT_LINES = 200
+
+private fun setEditorTextWhenLayoutReady(
+    editor: CodeEditor,
+    text: String,
+    onReady: () -> Unit = {},
+) {
+    if (editor.isAttachedToWindow &&
+        editor.isEditable &&
+        editor.width > 0 &&
+        editor.height > 0
+    ) {
+        if (editor.text.toString() != text) editor.setText(text)
+        onReady()
+    } else {
+        lateinit var layoutListener: android.view.View.OnLayoutChangeListener
+        layoutListener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (editor.isAttachedToWindow &&
+                editor.isEditable &&
+                editor.width > 0 &&
+                editor.height > 0
+            ) {
+                editor.removeOnLayoutChangeListener(layoutListener)
+                setEditorTextWhenLayoutReady(editor, text, onReady)
+            }
+        }
+        editor.addOnLayoutChangeListener(layoutListener)
+        editor.post { editor.requestLayout() }
+    }
+}
 
 internal fun releaseInactiveCleanEditorBuffers(
     contents: MutableMap<String, String>,
