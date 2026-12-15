@@ -100,11 +100,9 @@ fi
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     {
         echo "### Editor performance baseline"
-        echo '\`\`\`text'
         printf '%s\n' "$performance_log"
         if [ -n "$adaptive_performance_log" ]; then
           printf '%s\n' "$adaptive_performance_log"
         fi
-        echo '\`\`\`'
     } >> "${GITHUB_STEP_SUMMARY:-}"
 fi
