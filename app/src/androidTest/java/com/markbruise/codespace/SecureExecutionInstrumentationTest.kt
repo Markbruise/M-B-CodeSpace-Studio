@@ -98,9 +98,7 @@ class SecureExecutionInstrumentationTest {
             }
         }
         assertTrue(context.bindService(
-            Intent(context, SecureExecutionService::class.java),
-            connection,
-            Context.BIND_AUTO_CREATE,
+            Intent(context, SecureExecutionService::class.java), connection, Context.BIND_AUTO_CREATE,
         ))
         try {
             assertTrue(connected.await(5, TimeUnit.SECONDS))
@@ -138,9 +136,7 @@ class SecureExecutionInstrumentationTest {
             override fun onServiceDisconnected(name: ComponentName?) {}
         }
         assertTrue(context.bindService(
-            Intent(context, SecureExecutionService::class.java),
-            firstConnection,
-            Context.BIND_AUTO_CREATE,
+            Intent(context, SecureExecutionService::class.java), firstConnection, Context.BIND_AUTO_CREATE,
         ))
         try {
             assertTrue(firstConnected.await(5, TimeUnit.SECONDS))
@@ -156,13 +152,10 @@ class SecureExecutionInstrumentationTest {
                 override fun onServiceConnected(name: ComponentName?, newBinder: IBinder?) {
                     rebound.countDown()
                 }
-
                 override fun onServiceDisconnected(name: ComponentName?) {}
             }
             assertTrue(context.bindService(
-                Intent(context, SecureExecutionService::class.java),
-                secondConnection,
-                Context.BIND_AUTO_CREATE,
+                Intent(context, SecureExecutionService::class.java), secondConnection, Context.BIND_AUTO_CREATE,
             ))
             assertTrue(rebound.await(5, TimeUnit.SECONDS))
             context.unbindService(secondConnection)
@@ -171,11 +164,11 @@ class SecureExecutionInstrumentationTest {
         }
     }
 
-
     @Test
-    fun isolatedProbeHasDistinctUidAndCannotReadAppPrivateFiles() {
+    fun isolatedProbeHasDistinctUidAndCannotReadOrWriteAppPrivateFiles() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val secretFile = java.io.File(context.filesDir, "isolated-probe-secret.txt")
+        val writeTarget = java.io.File(context.filesDir, "isolated-probe-write-${System.nanoTime()}")
         secretFile.writeText("must-not-be-readable-from-isolated-uid")
         val connected = CountDownLatch(1)
         var remote: IIsolatedExecutionProbe? = null
@@ -184,21 +177,17 @@ class SecureExecutionInstrumentationTest {
                 remote = IIsolatedExecutionProbe.Stub.asInterface(binder)
                 connected.countDown()
             }
-
             override fun onServiceDisconnected(name: ComponentName?) {
                 remote = null
             }
         }
         try {
-            assertTrue(
-                context.bindService(
-                    Intent(context, IsolatedExecutionProbeService::class.java),
-                    connection,
-                    Context.BIND_AUTO_CREATE,
-                ),
-            )
+            assertTrue(context.bindService(
+                Intent(context, IsolatedExecutionProbeService::class.java), connection, Context.BIND_AUTO_CREATE,
+            ))
             assertTrue("Isolated probe service did not connect.", connected.await(5, TimeUnit.SECONDS))
-            val result = checkNotNull(remote).inspectAppPrivatePath(secretFile.absolutePath)
+            val probe = checkNotNull(remote)
+            val result = probe.inspectAppPrivatePath(secretFile.absolutePath)
             assertTrue(result.getBoolean("success"))
             assertNotEquals("Executor must run under a distinct OS UID.", Process.myUid(), result.getInt("uid"))
             assertEquals(
@@ -206,12 +195,37 @@ class SecureExecutionInstrumentationTest {
                 false,
                 result.getBoolean("appPrivatePathReadable"),
             )
+
+            val writeResult = probe.probeAppPrivateDirectoryWrite(writeTarget.absolutePath)
+            assertTrue(writeResult.getBoolean("success"))
+            assertEquals(
+                "Android isolated UID must not create files in the app-private workspace.",
+                false,
+                writeResult.getBoolean("appPrivatePathWritable"),
+            )
+            assertTrue("Probe must not leave a file in app storage.", !writeTarget.exists())
+
+            val preexistingTarget = java.io.File(
+                context.filesDir,
+                "isolated-probe-write-existing-${System.nanoTime()}",
+            )
+            preexistingTarget.writeText("preserve-existing-file")
+            try {
+                val existingResult = probe.probeAppPrivateDirectoryWrite(preexistingTarget.absolutePath)
+                assertTrue(existingResult.getBoolean("success"))
+                assertEquals(false, existingResult.getBoolean("appPrivatePathWritable"))
+                assertTrue("Probe must preserve a pre-existing file.", preexistingTarget.exists())
+                assertEquals("preserve-existing-file", preexistingTarget.readText())
+            } finally {
+                preexistingTarget.delete()
+            }
         } finally {
             try {
                 context.unbindService(connection)
             } catch (_: IllegalArgumentException) {
             }
             secretFile.delete()
+            writeTarget.delete()
         }
     }
 
