@@ -1,11 +1,16 @@
 package com.markbruise.codespace
 
 import android.app.Application
+import android.os.Process
 import com.markbruise.codespace.core.settings.SettingsRepository
 import java.io.File
 import java.io.IOException
 
 class StudioApplication : Application() {
+    private companion object {
+        const val UID_PER_USER_RANGE = 100_000
+    }
+
     lateinit var settingsRepository: SettingsRepository
         private set
     lateinit var projectStore: StudioProjectStore
@@ -23,6 +28,16 @@ class StudioApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+
+        // Android isolated services share the package's Application class but run
+        // under a temporary UID with no access to the app's private data/keystore.
+        // Keep their process startup minimal; the isolated service must not
+        // initialize the main app's repositories, credentials, or execution engine.
+        val appId = Process.myUid() % UID_PER_USER_RANGE
+        if (appId in Process.FIRST_ISOLATED_UID..Process.LAST_ISOLATED_UID) {
+            return
+        }
+
         projectStore = StudioProjectStore(this)
         val gitHubApi = GitHubApiClient()
         val secretStore = AndroidKeystoreSecretStore(this)
