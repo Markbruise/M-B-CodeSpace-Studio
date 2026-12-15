@@ -101,8 +101,8 @@ class IsolatedExecutionProbeService : Service() {
             } catch (_: Exception) {
                 false
             }
-            if (filesCreated) filesProbe.deleteRecursively()
-            if (cacheCreated) cacheProbe.deleteRecursively()
+            if (filesCreated) filesProbe.delete()
+            if (cacheCreated) cacheProbe.delete()
 
             return Bundle().apply {
                 putBoolean("success", true)
