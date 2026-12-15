@@ -56,6 +56,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Keep test builds installable beside the original Codespaces-signed app.
+            // The namespace and production/release application ID remain unchanged.
+            applicationIdSuffix = ".testing"
+            versionNameSuffix = "-testing"
+        }
         release {
             isMinifyEnabled = false
             if (releaseSigningConfigured) {

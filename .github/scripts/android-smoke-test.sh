@@ -1,14 +1,30 @@
 #!/usr/bin/env bash
 set -eu
 
-echo "Installing M-B CodeSpace Studio..."
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
+APP_ID="$("$AAPT" dump badging "$APK_PATH" | awk -F"'" '/^package: name=/{print $2; exit}')"
+
+if [ -z "$APP_ID" ]; then
+    echo "::error::Could not read the application ID from the built APK."
+    exit 1
+fi
+
+echo "Installing M-B CodeSpace Studio test build ($APP_ID)..."
+adb install -r "$APK_PATH"
 
 echo "Clearing previous Android logs..."
 adb logcat -c
 
-echo "Launching application..."
-adb shell am start -W -n com.markbruise.codespace/.MainActivity
+echo "Discovering launcher activity..."
+LAUNCHER_ACTIVITY="$("$AAPT" dump badging "$APK_PATH" | sed -n "s/^launchable-activity: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+if [ -z "$LAUNCHER_ACTIVITY" ]; then
+    echo "::error::Could not discover the APK launcher activity."
+    exit 1
+fi
+
+echo "Launching application ($LAUNCHER_ACTIVITY)..."
+adb shell am start -W -n "$APP_ID/$LAUNCHER_ACTIVITY"
 
 echo "Waiting for startup..."
 sleep 10
@@ -23,21 +39,21 @@ if [ -n "$crash_log" ]; then
 fi
 
 echo "Checking MainActivity..."
-adb shell dumpsys activity activities | grep -F 'com.markbruise.codespace/.MainActivity'
+adb shell dumpsys activity activities | grep -F "$LAUNCHER_ACTIVITY"
 
 echo "M-B CodeSpace Studio startup smoke test PASSED."
 
 echo "Preparing a clean install for Android instrumentation..."
-# The startup smoke install and Gradle's test install can use different signing
-# contexts. Remove both packages so PackageManager cannot reject an update.
-adb uninstall com.markbruise.codespace >/dev/null 2>&1 || true
-adb uninstall com.markbruise.codespace.test >/dev/null 2>&1 || true
+# Remove only this build's app and test packages. Never uninstall the user's
+# production package while validating a side-by-side debug installation.
+adb uninstall "$APP_ID" >/dev/null 2>&1 || true
+adb uninstall "$APP_ID.test" >/dev/null 2>&1 || true
 
 echo "Installing the app and instrumentation APKs..."
 ./gradlew --no-daemon :app:installDebug :app:installDebugAndroidTest --stacktrace
 
 echo "Discovering the installed instrumentation runner..."
-instrumentation_component="$(adb shell pm list instrumentation | tr -d '\r' | sed -n 's/^instrumentation:\([^ ]*\).*target=com.markbruise.codespace.*/\1/p' | head -n 1)"
+instrumentation_component="$(adb shell pm list instrumentation | tr -d '\r' | grep -F "target=$APP_ID" | head -n 1 | awk '{sub(/^instrumentation:/, ""); sub(/ .*/, ""); print}')"
 if [ -z "$instrumentation_component" ]; then
     echo "::error::Could not discover the app instrumentation runner."
     adb shell pm list instrumentation
@@ -91,11 +107,9 @@ fi
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     {
         echo "### Editor performance baseline"
-        echo '```text'
         printf '%s\n' "$performance_log"
         if [ -n "$adaptive_performance_log" ]; then
           printf '%s\n' "$adaptive_performance_log"
         fi
-        echo '```'
     } >> "$GITHUB_STEP_SUMMARY"
 fi
