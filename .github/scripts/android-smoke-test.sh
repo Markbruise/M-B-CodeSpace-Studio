@@ -16,8 +16,15 @@ adb install -r "$APK_PATH"
 echo "Clearing previous Android logs..."
 adb logcat -c
 
-echo "Launching application..."
-adb shell am start -W -n "$APP_ID/.MainActivity"
+echo "Discovering launcher activity..."
+LAUNCHER_ACTIVITY="$("$AAPT" dump badging "$APK_PATH" | sed -n "s/^launchable-activity: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+if [ -z "$LAUNCHER_ACTIVITY" ]; then
+    echo "::error::Could not discover the APK launcher activity."
+    exit 1
+fi
+
+echo "Launching application ($LAUNCHER_ACTIVITY)..."
+adb shell am start -W -n "$APP_ID/$LAUNCHER_ACTIVITY"
 
 echo "Waiting for startup..."
 sleep 10
@@ -32,7 +39,7 @@ if [ -n "$crash_log" ]; then
 fi
 
 echo "Checking MainActivity..."
-adb shell dumpsys activity activities | grep -F "$APP_ID/.MainActivity"
+adb shell dumpsys activity activities | grep -F "$LAUNCHER_ACTIVITY"
 
 echo "M-B CodeSpace Studio startup smoke test PASSED."
 
