@@ -6,10 +6,12 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.Process
+import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -226,6 +228,63 @@ class SecureExecutionInstrumentationTest {
             }
             secretFile.delete()
             writeTarget.delete()
+        }
+    }
+
+    @Test
+    fun isolatedProcessConsumesOnlyExplicitlyTransferredBoundedPipeData() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val connected = CountDownLatch(1)
+        var remote: IIsolatedExecutionProbe? = null
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                remote = IIsolatedExecutionProbe.Stub.asInterface(binder)
+                connected.countDown()
+            }
+            override fun onServiceDisconnected(name: ComponentName?) {
+                remote = null
+            }
+        }
+        assertTrue(context.bindService(
+            Intent(context, IsolatedExecutionProbeService::class.java),
+            connection,
+            Context.BIND_AUTO_CREATE,
+        ))
+        try {
+            assertTrue("Isolated probe service did not connect.", connected.await(5, TimeUnit.SECONDS))
+            val probe = checkNotNull(remote)
+            val payload = "scoped-data".toByteArray(Charsets.UTF_8)
+            val pipe = ParcelFileDescriptor.createPipe()
+            try {
+                ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { output ->
+                    output.write(payload)
+                }
+                val result = probe.consumeReadOnlyPipe(pipe[0], 64)
+                assertTrue(result.getString("error").orEmpty(), result.getBoolean("success"))
+                assertNotEquals(Process.myUid(), result.getInt("uid"))
+                assertArrayEquals(payload, result.getByteArray("payload"))
+            } finally {
+                try { pipe[0].close() } catch (_: Exception) {}
+                try { pipe[1].close() } catch (_: Exception) {}
+            }
+
+            val oversizedPipe = ParcelFileDescriptor.createPipe()
+            try {
+                ParcelFileDescriptor.AutoCloseOutputStream(oversizedPipe[1]).use { output ->
+                    output.write("12345".toByteArray(Charsets.UTF_8))
+                }
+                val rejected = probe.consumeReadOnlyPipe(oversizedPipe[0], 4)
+                assertEquals(false, rejected.getBoolean("success"))
+                assertTrue(rejected.getString("error").orEmpty().contains("limit"))
+            } finally {
+                try { oversizedPipe[0].close() } catch (_: Exception) {}
+                try { oversizedPipe[1].close() } catch (_: Exception) {}
+            }
+        } finally {
+            try {
+                context.unbindService(connection)
+            } catch (_: IllegalArgumentException) {
+            }
         }
     }
 

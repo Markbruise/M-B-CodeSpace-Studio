@@ -1,8 +1,10 @@
 package com.markbruise.codespace;
 
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 
 interface IIsolatedExecutionProbe {
     Bundle inspectAppPrivatePath(String path);
     Bundle probeAppPrivateDirectoryWrite(String path);
+    Bundle consumeReadOnlyPipe(in ParcelFileDescriptor descriptor, int maximumBytes);
 }

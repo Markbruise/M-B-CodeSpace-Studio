@@ -21,6 +21,17 @@ This document follows the isolated-UID proof merged in PR #20. It defines the se
 5. Path validation occurs in the trusted app process before opening a file; canonical-path checks alone must not be treated as sufficient against symlink races.
 6. If the target API cannot enforce the required property, that capability remains unavailable.
 
+## Transport feasibility probe (not a project broker)
+
+A narrow instrumentation probe is being added before any project-file grant is implemented:
+
+- The trusted test process creates an anonymous pipe and transfers only its read endpoint over Binder to the isolated service.
+- The isolated service consumes the descriptor with a strict byte ceiling, closes its received descriptor, and returns only the bounded test payload and its own UID.
+- Instrumentation checks that the receiver still has a distinct UID and that payloads above the declared ceiling are rejected.
+- The probe does not accept a filesystem path, open project files, expose directory handles, create grants, or enable command execution.
+
+Passing this probe would establish only that bounded descriptor transport works on the tested Android versions. It would **not** answer the separate workspace-feasibility question below, prove project-file path safety, or authorize a terminal runtime. API 21/API 30 CI results and physical ARMv7/ARM64 evidence are still required.
+
 ## Preferred transport: broker-opened file descriptors
 
 Use Android Binder to transfer narrowly scoped `ParcelFileDescriptor` handles, not raw app-private paths.
