@@ -84,7 +84,7 @@ if ! printf '%s\n' "$secure_execution_output" | grep -Eq 'OK \([1-9][0-9]* tests
     exit 1
 fi
 
-echo "Secure execution instrumentation PASSED."
+echo "Secure execution service instrumentation PASSED."
 
 echo "Collecting editor performance baseline..."
 performance_log="$(adb logcat -d -s MBCS_PERF_BASELINE:I '*:S' | grep -F 'MBCS_PERF_BASELINE' || true)"
