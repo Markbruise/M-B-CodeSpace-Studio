@@ -77,6 +77,7 @@ class IsolatedExecutionProbeService : Service() {
                 putBoolean("appPrivatePathWritable", writable)
             }
         }
+
         override fun probePrivateWorkspaceCreation(
             filesPath: String,
             cachePath: String,
@@ -118,16 +119,8 @@ class IsolatedExecutionProbeService : Service() {
             maximumBytes: Int,
         ): Bundle {
             if (maximumBytes !in 1..MAX_PIPE_BYTES) {
-                try {
-                    descriptor.close()
-                } catch (_: IOException) {
-                }
-                return Bundle().apply {
-                    putBoolean("success", false)
-                    putString("error", "The descriptor byte limit is unsupported.")
-                    putInt("uid", Process.myUid())
-                    putInt("pid", Process.myPid())
-                }
+                closeDescriptorQuietly(descriptor)
+                return pipeFailure("The descriptor byte limit is unsupported.")
             }
 
             return try {
@@ -155,12 +148,33 @@ class IsolatedExecutionProbeService : Service() {
                     putByteArray("payload", output.toByteArray())
                 }
             } catch (error: Exception) {
+                pipeFailure(error.message ?: "The transferred descriptor was rejected.")
+            }
+        }
+
+        override fun writeBoundedPipe(
+            descriptor: ParcelFileDescriptor,
+            payload: ByteArray,
+            maximumBytes: Int,
+        ): Bundle {
+            if (maximumBytes !in 1..MAX_PIPE_BYTES || payload.isEmpty() || payload.size > maximumBytes) {
+                closeDescriptorQuietly(descriptor)
+                return pipeFailure("The payload is empty, oversized, or has an unsupported byte limit.")
+            }
+
+            return try {
+                ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { output ->
+                    output.write(payload)
+                    output.flush()
+                }
                 Bundle().apply {
-                    putBoolean("success", false)
-                    putString("error", error.message ?: "The transferred descriptor was rejected.")
+                    putBoolean("success", true)
                     putInt("uid", Process.myUid())
                     putInt("pid", Process.myPid())
+                    putInt("bytesWritten", payload.size)
                 }
+            } catch (error: Exception) {
+                pipeFailure(error.message ?: "The bounded descriptor write failed.")
             }
         }
     }
@@ -176,6 +190,20 @@ class IsolatedExecutionProbeService : Service() {
 
     private fun isValidProbePath(path: String): Boolean =
         path.isNotBlank() && path.length <= MAX_PATH_LENGTH && '\u0000' !in path
+
+    private fun closeDescriptorQuietly(descriptor: ParcelFileDescriptor) {
+        try {
+            descriptor.close()
+        } catch (_: IOException) {
+        }
+    }
+
+    private fun pipeFailure(message: String): Bundle = Bundle().apply {
+        putBoolean("success", false)
+        putString("error", message)
+        putInt("uid", Process.myUid())
+        putInt("pid", Process.myPid())
+    }
 
     private fun invalidPathResult(): Bundle = Bundle().apply {
         putBoolean("success", false)

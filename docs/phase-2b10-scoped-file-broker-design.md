@@ -25,12 +25,12 @@ This document follows the isolated-UID proof merged in PR #20. It defines the se
 
 A narrow instrumentation probe is being added before any project-file grant is implemented:
 
-- The trusted test process creates an anonymous pipe and transfers only its read endpoint over Binder to the isolated service.
-- The isolated service consumes the descriptor with a strict byte ceiling, closes its received descriptor, and returns only the bounded test payload and its own UID.
-- Instrumentation checks that the receiver still has a distinct UID and that payloads above the declared ceiling are rejected.
-- The probe does not accept a filesystem path, open project files, expose directory handles, create grants, or enable command execution.
+- The trusted test process creates an anonymous pipe and transfers only its read endpoint over Binder to the isolated service; the isolated service consumes it with a strict byte ceiling.
+- In the reverse direction, the trusted test process transfers only a write endpoint; the isolated service writes a bounded payload and closes its received descriptor.
+- Instrumentation verifies payload direction, byte-limit rejection, descriptor closure, and that the service still runs under a distinct UID.
+- The probe does not accept a project path, open project files, expose directory handles, create grants, or enable command execution.
 
-Passing this probe would establish only that bounded descriptor transport works on the tested Android versions. It would **not** answer the separate workspace-feasibility question below, prove project-file path safety, or authorize a terminal runtime. API 21/API 30 CI results and physical ARMv7/ARM64 evidence are still required.
+Passing both transport-direction probes establishes only that bounded anonymous-pipe descriptor handoff works on the tested Android versions. It does **not** answer the separate workspace-feasibility question below, prove project-file path safety, implement a broker, or authorize a terminal runtime. API 21/API 30 CI results and physical ARMv7/ARM64 evidence are still required.
 
 ## Preferred transport: broker-opened file descriptors
 

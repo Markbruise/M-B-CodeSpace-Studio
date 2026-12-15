@@ -289,6 +289,67 @@ class SecureExecutionInstrumentationTest {
     }
 
     @Test
+    fun isolatedProcessWritesOnlyExplicitlyTransferredBoundedPipeData() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val connected = CountDownLatch(1)
+        var remote: IIsolatedExecutionProbe? = null
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                remote = IIsolatedExecutionProbe.Stub.asInterface(binder)
+                connected.countDown()
+            }
+            override fun onServiceDisconnected(name: ComponentName?) {
+                remote = null
+            }
+        }
+        assertTrue(context.bindService(
+            Intent(context, IsolatedExecutionProbeService::class.java),
+            connection,
+            Context.BIND_AUTO_CREATE,
+        ))
+        try {
+            assertTrue("Isolated probe service did not connect.", connected.await(5, TimeUnit.SECONDS))
+            val probe = checkNotNull(remote)
+            val payload = "isolated-to-host".toByteArray(Charsets.UTF_8)
+            val pipe = ParcelFileDescriptor.createPipe()
+            try {
+                val result = probe.writeBoundedPipe(pipe[1], payload, 64)
+                assertTrue(result.getString("error").orEmpty(), result.getBoolean("success"))
+                assertNotEquals(Process.myUid(), result.getInt("uid"))
+                assertEquals(payload.size, result.getInt("bytesWritten"))
+                pipe[1].close()
+                val received = ParcelFileDescriptor.AutoCloseInputStream(pipe[0]).use { it.readBytes() }
+                assertArrayEquals(payload, received)
+            } finally {
+                try { pipe[0].close() } catch (_: Exception) {}
+                try { pipe[1].close() } catch (_: Exception) {}
+            }
+
+            val oversizedPipe = ParcelFileDescriptor.createPipe()
+            try {
+                val rejected = probe.writeBoundedPipe(
+                    oversizedPipe[1],
+                    "12345".toByteArray(Charsets.UTF_8),
+                    4,
+                )
+                assertEquals(false, rejected.getBoolean("success"))
+                assertTrue(rejected.getString("error").orEmpty().contains("oversized"))
+                oversizedPipe[1].close()
+                val received = ParcelFileDescriptor.AutoCloseInputStream(oversizedPipe[0]).use { it.readBytes() }
+                assertArrayEquals(byteArrayOf(), received)
+            } finally {
+                try { oversizedPipe[0].close() } catch (_: Exception) {}
+                try { oversizedPipe[1].close() } catch (_: Exception) {}
+            }
+        } finally {
+            try {
+                context.unbindService(connection)
+            } catch (_: IllegalArgumentException) {
+            }
+        }
+    }
+
+    @Test
     fun isolatedUidCannotCreateAppPrivateFilesOrCacheWorkspace() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val probeId = "test-${System.nanoTime()}"
