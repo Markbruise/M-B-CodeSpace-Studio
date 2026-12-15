@@ -4,9 +4,11 @@ import android.app.Service
 import android.content.Intent
 import android.os.Bundle
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import java.io.File
 import java.io.FileInputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 /**
@@ -75,6 +77,56 @@ class IsolatedExecutionProbeService : Service() {
                 putBoolean("appPrivatePathWritable", writable)
             }
         }
+        override fun consumeReadOnlyPipe(
+            descriptor: ParcelFileDescriptor,
+            maximumBytes: Int,
+        ): Bundle {
+            if (maximumBytes !in 1..MAX_PIPE_BYTES) {
+                try {
+                    descriptor.close()
+                } catch (_: IOException) {
+                }
+                return Bundle().apply {
+                    putBoolean("success", false)
+                    putString("error", "The descriptor byte limit is unsupported.")
+                    putInt("uid", Process.myUid())
+                    putInt("pid", Process.myPid())
+                }
+            }
+
+            return try {
+                val output = ByteArrayOutputStream()
+                ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
+                    val buffer = ByteArray(4 * 1024)
+                    while (true) {
+                        val remaining = maximumBytes + 1 - output.size()
+                        if (remaining <= 0) {
+                            throw IOException("The transferred descriptor exceeded its byte limit.")
+                        }
+                        val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                        if (count < 0) break
+                        if (count == 0) continue
+                        output.write(buffer, 0, count)
+                        if (output.size() > maximumBytes) {
+                            throw IOException("The transferred descriptor exceeded its byte limit.")
+                        }
+                    }
+                }
+                Bundle().apply {
+                    putBoolean("success", true)
+                    putInt("uid", Process.myUid())
+                    putInt("pid", Process.myPid())
+                    putByteArray("payload", output.toByteArray())
+                }
+            } catch (error: Exception) {
+                Bundle().apply {
+                    putBoolean("success", false)
+                    putString("error", error.message ?: "The transferred descriptor was rejected.")
+                    putInt("uid", Process.myUid())
+                    putInt("pid", Process.myPid())
+                }
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -91,5 +143,6 @@ class IsolatedExecutionProbeService : Service() {
 
     private companion object {
         const val MAX_PATH_LENGTH = 4_096
+        const val MAX_PIPE_BYTES = 64 * 1024
     }
 }
