@@ -1667,7 +1667,12 @@ private fun EditorSurface(
     var replaceText by rememberSaveable { mutableStateOf("") }
 
     DisposableEffect(editor) {
-        onDispose { editor?.release() }
+        onDispose {
+            editor?.let { current ->
+                cancelPendingEditorTextUpdate(current)
+                current.release()
+            }
+        }
     }
     fun flushEditorSnapshot() {
         mainHandler.removeCallbacks(snapshotRunnable)
@@ -2011,7 +2016,15 @@ private fun previewEntryPoint(files: List<String>, activeFile: String?): String?
 
 private const val MAX_EXECUTION_OUTPUT_LINES = 200
 
-private fun setEditorTextWhenLayoutReady(
+private data class PendingEditorTextUpdate(
+    val listener: android.view.View.OnLayoutChangeListener,
+    val layoutRequest: Runnable,
+)
+
+private val pendingEditorTextUpdates =
+    java.util.WeakHashMap<CodeEditor, PendingEditorTextUpdate>()
+
+internal fun setEditorTextWhenLayoutReady(
     editor: CodeEditor,
     text: String,
     onReady: () -> Unit = {},
@@ -2021,22 +2034,35 @@ private fun setEditorTextWhenLayoutReady(
         editor.width > 0 &&
         editor.height > 0
     ) {
+        cancelPendingEditorTextUpdate(editor)
         if (editor.text.toString() != text) editor.setText(text)
         onReady()
     } else {
+        cancelPendingEditorTextUpdate(editor)
         lateinit var layoutListener: android.view.View.OnLayoutChangeListener
+        lateinit var layoutRequest: Runnable
         layoutListener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (editor.isAttachedToWindow &&
                 editor.isEditable &&
                 editor.width > 0 &&
                 editor.height > 0
             ) {
-                editor.removeOnLayoutChangeListener(layoutListener)
-                setEditorTextWhenLayoutReady(editor, text, onReady)
+                cancelPendingEditorTextUpdate(editor)
+                if (editor.text.toString() != text) editor.setText(text)
+                onReady()
             }
         }
+        layoutRequest = Runnable { editor.requestLayout() }
+        pendingEditorTextUpdates[editor] = PendingEditorTextUpdate(layoutListener, layoutRequest)
         editor.addOnLayoutChangeListener(layoutListener)
-        editor.post { editor.requestLayout() }
+        editor.post(layoutRequest)
+    }
+}
+
+private fun cancelPendingEditorTextUpdate(editor: CodeEditor) {
+    pendingEditorTextUpdates.remove(editor)?.let { pending ->
+        editor.removeOnLayoutChangeListener(pending.listener)
+        editor.removeCallbacks(pending.layoutRequest)
     }
 }
 

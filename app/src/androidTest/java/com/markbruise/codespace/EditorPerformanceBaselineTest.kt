@@ -15,6 +15,40 @@ import org.junit.Test
 
 class EditorPerformanceBaselineTest {
     @Test
+    fun layoutWaitUsesOnlyTheLatestRequestedText() {
+        withAttachedEditor { instrumentation, _ ->
+            var pendingEditor: CodeEditor? = null
+            val activity = instrumentation.startActivitySync(
+                Intent(instrumentation.targetContext, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            instrumentation.runOnMainSync {
+                val view = CodeEditor(instrumentation.targetContext)
+                pendingEditor = view
+                setEditorTextWhenLayoutReady(view, "old text")
+                setEditorTextWhenLayoutReady(view, "new text")
+                activity.addContentView(
+                    view,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+            val view = requireNotNull(pendingEditor)
+            awaitEditorLayout(instrumentation, view)
+            var actualText = ""
+            instrumentation.runOnMainSync {
+                actualText = view.text.toString()
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.release()
+                activity.finish()
+            }
+            assertEquals("new text", actualText)
+        }
+    }
+
+    @Test
     fun repeatedTypingPreservesUndoRedoAndCursor() {
         withAttachedEditor { instrumentation, editor ->
             instrumentation.runOnMainSync {
@@ -27,12 +61,12 @@ class EditorPerformanceBaselineTest {
             }
             awaitEditorLayout(instrumentation, editor)
 
-            val editStart = SystemClock.elapsedRealtimeNanos()
             var editMillis = 0.0
             var typedLength = 0
             var typedText = ""
             var typedColumn = 0
             instrumentation.runOnMainSync {
+                val editStart = SystemClock.elapsedRealtimeNanos()
                 repeat(100) { editor.insertText("x", 1) }
                 editMillis =
                     (SystemClock.elapsedRealtimeNanos() - editStart) / 1_000_000.0
@@ -88,24 +122,23 @@ class EditorPerformanceBaselineTest {
             }
             sizes.forEach { size ->
                 val source = buildString(size) { repeat(size) { append('x') } }
-                val loadStart = SystemClock.elapsedRealtimeNanos()
+                var loadMillis = 0.0
                 instrumentation.runOnMainSync {
+                    val loadStart = SystemClock.elapsedRealtimeNanos()
                     editor.setText(source)
+                    loadMillis =
+                        (SystemClock.elapsedRealtimeNanos() - loadStart) / 1_000_000.0
                 }
                 awaitEditorLayout(instrumentation, editor)
                 var loadedLength = 0
-                var loadMillis = 0.0
                 instrumentation.runOnMainSync {
                     loadedLength = editor.text.length
-                    loadMillis =
-                        (SystemClock.elapsedRealtimeNanos() - loadStart) / 1_000_000.0
                 }
 
                 val cursorColumn = size / 2
                 assertTrue(cursorColumn >= 0)
                 assertTrue(cursorColumn <= loadedLength)
 
-                val editStart = SystemClock.elapsedRealtimeNanos()
                 instrumentation.runOnMainSync {
                     editor.setSelection(0, cursorColumn)
                 }
@@ -124,10 +157,11 @@ class EditorPerformanceBaselineTest {
                 var editedLength = 0
                 var editMillis = 0.0
                 instrumentation.runOnMainSync {
+                    val editStart = SystemClock.elapsedRealtimeNanos()
                     editor.insertText("y", 1)
-                    editedLength = editor.text.length
                     editMillis =
                         (SystemClock.elapsedRealtimeNanos() - editStart) / 1_000_000.0
+                    editedLength = editor.text.length
                 }
                 awaitEditorLayout(instrumentation, editor)
 
