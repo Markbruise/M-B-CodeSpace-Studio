@@ -288,6 +288,55 @@ class SecureExecutionInstrumentationTest {
         }
     }
 
+    @Test
+    fun isolatedUidCannotCreateAppPrivateFilesOrCacheWorkspace() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val probeId = "test-${System.nanoTime()}"
+        val filesTarget = java.io.File(context.filesDir, "isolated-workspace-probe-$probeId")
+        val cacheTarget = java.io.File(context.cacheDir, "isolated-cache-probe-$probeId")
+        assertTrue(!filesTarget.exists())
+        assertTrue(!cacheTarget.exists())
+
+        val connected = CountDownLatch(1)
+        var remote: IIsolatedExecutionProbe? = null
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                remote = IIsolatedExecutionProbe.Stub.asInterface(binder)
+                connected.countDown()
+            }
+            override fun onServiceDisconnected(name: ComponentName?) {
+                remote = null
+            }
+        }
+        assertTrue(context.bindService(
+            Intent(context, IsolatedExecutionProbeService::class.java),
+            connection,
+            Context.BIND_AUTO_CREATE,
+        ))
+        try {
+            assertTrue("Isolated probe service did not connect.", connected.await(5, TimeUnit.SECONDS))
+            val result = checkNotNull(remote).probePrivateWorkspaceCreation(
+                context.filesDir.absolutePath,
+                context.cacheDir.absolutePath,
+                probeId,
+            )
+            assertTrue(result.getString("error").orEmpty(), result.getBoolean("success"))
+            assertNotEquals(Process.myUid(), result.getInt("uid"))
+            assertEquals(false, result.getBoolean("filesWorkspaceCreated"))
+            assertEquals(false, result.getBoolean("cacheWorkspaceCreated"))
+            assertTrue("Isolated process must not create filesDir workspace.", !filesTarget.exists())
+            assertTrue("Isolated process must not create cacheDir workspace.", !cacheTarget.exists())
+        } finally {
+            try {
+                context.unbindService(connection)
+            } catch (_: IllegalArgumentException) {
+            }
+            // These paths are unique to this test; cleanup is safe even after assertion failure.
+            filesTarget.deleteRecursively()
+            cacheTarget.deleteRecursively()
+        }
+    }
+
     private fun connectedLatch(latch: CountDownLatch) {
         latch.countDown()
     }
