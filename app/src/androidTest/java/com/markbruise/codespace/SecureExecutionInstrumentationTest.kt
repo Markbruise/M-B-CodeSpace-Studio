@@ -204,6 +204,21 @@ class SecureExecutionInstrumentationTest {
                 writeResult.getBoolean("appPrivatePathWritable"),
             )
             assertTrue("Probe must not leave a file in app storage.", !writeTarget.exists())
+
+            val preexistingTarget = java.io.File(
+                context.filesDir,
+                "isolated-probe-write-existing-${System.nanoTime()}",
+            )
+            preexistingTarget.writeText("preserve-existing-file")
+            try {
+                val existingResult = probe.probeAppPrivateDirectoryWrite(preexistingTarget.absolutePath)
+                assertTrue(existingResult.getBoolean("success"))
+                assertEquals(false, existingResult.getBoolean("appPrivatePathWritable"))
+                assertTrue("Probe must preserve a pre-existing file.", preexistingTarget.exists())
+                assertEquals("preserve-existing-file", preexistingTarget.readText())
+            } finally {
+                preexistingTarget.delete()
+            }
         } finally {
             try {
                 context.unbindService(connection)
