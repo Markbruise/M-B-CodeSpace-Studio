@@ -331,9 +331,7 @@ class SecureExecutionInstrumentationTest {
                 context.unbindService(connection)
             } catch (_: IllegalArgumentException) {
             }
-            // These paths are unique to this test; cleanup is safe even after assertion failure.
-            filesTarget.deleteRecursively()
-            cacheTarget.deleteRecursively()
+            // Do not delete unexpected paths here: a failed probe must not erase evidence or pre-existing data.
         }
     }
 
