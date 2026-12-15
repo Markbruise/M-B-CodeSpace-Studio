@@ -54,6 +54,12 @@ The exact implementation must prove the directionality of pipe descriptors and o
 - Keep Git metadata, credentials, settings, extension storage, update downloads, and other projects outside the broker allowlist.
 - Revalidate session identity, caller UID, expiry, cancellation, and grant state on every broker operation.
 
+## Isolated app-private workspace feasibility probe
+
+The instrumentation suite now includes a narrowly scoped check that asks the isolated UID to create uniquely named child directories under the application's own `filesDir` and `cacheDir`. The test asserts that neither directory is created and verifies the host process sees no residue.
+
+This is a negative feasibility check for those two app-private roots only. It does not prove that every possible OS-managed isolated workspace is unavailable, and it is not a substitute for testing on supported physical devices and ABIs. A passing test supports keeping app-private path access denied; it does not create a usable project workspace.
+
 ## Important unresolved filesystem question
 
 A set of file descriptors is not a POSIX project filesystem. A PTY child process generally expects a working directory and path-based file access. Do not claim that descriptor handoff alone provides a usable terminal workspace.
