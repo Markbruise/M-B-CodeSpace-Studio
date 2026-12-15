@@ -9,6 +9,8 @@ import java.io.IOException
 class StudioApplication : Application() {
     private companion object {
         const val UID_PER_USER_RANGE = 100_000
+        const val ISOLATED_UID_START = 99_000
+        const val ISOLATED_UID_END = 99_999
     }
 
     lateinit var settingsRepository: SettingsRepository
@@ -34,7 +36,7 @@ class StudioApplication : Application() {
         // Keep their process startup minimal; the isolated service must not
         // initialize the main app's repositories, credentials, or execution engine.
         val appId = Process.myUid() % UID_PER_USER_RANGE
-        if (appId in Process.FIRST_ISOLATED_UID..Process.LAST_ISOLATED_UID) {
+        if (appId in ISOLATED_UID_START..ISOLATED_UID_END) {
             return
         }
 
