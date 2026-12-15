@@ -1,6 +1,6 @@
 package com.markbruise.codespace
 
-import android.app.Activity
+import android.app.Instrumentation
 import android.content.Intent
 import android.os.Debug
 import android.os.SystemClock
@@ -16,32 +16,63 @@ import org.junit.Test
 class EditorPerformanceBaselineTest {
     @Test
     fun repeatedTypingPreservesUndoRedoAndCursor() {
-        withAttachedEditor { editor ->
-            editor.setEditorLanguage(StudioCodeLanguage(StudioFileLanguage.KOTLIN))
-            editor.setText("fun main() {")
-            editor.setSelection(0, 12)
+        withAttachedEditor { instrumentation, editor ->
+            instrumentation.runOnMainSync {
+                editor.setEditorLanguage(StudioCodeLanguage(StudioFileLanguage.KOTLIN))
+                editor.setText("fun main() {")
+            }
+            awaitEditorLayout(instrumentation, editor)
+            instrumentation.runOnMainSync {
+                editor.setSelection(0, 12)
+            }
+            awaitEditorLayout(instrumentation, editor)
 
-            val editStart = SystemClock.elapsedRealtimeNanos()
-            repeat(100) { editor.insertText("x", 1) }
-            val editMillis =
-                (SystemClock.elapsedRealtimeNanos() - editStart) / 1_000_000.0
+            var editMillis = 0.0
+            var typedLength = 0
+            var typedText = ""
+            var typedColumn = 0
+            instrumentation.runOnMainSync {
+                val editStart = SystemClock.elapsedRealtimeNanos()
+                repeat(100) { editor.insertText("x", 1) }
+                editMillis =
+                    (SystemClock.elapsedRealtimeNanos() - editStart) / 1_000_000.0
+                typedLength = editor.text.length
+                typedText = editor.text.toString()
+                typedColumn = editor.cursor.left().column
+            }
+            awaitEditorLayout(instrumentation, editor)
 
-            assertEquals(112, editor.text.length)
-            assertTrue(editor.text.toString().endsWith("x".repeat(100)))
-            assertEquals(112, editor.cursor.left().column)
+            assertEquals(112, typedLength)
+            assertTrue(typedText.endsWith("x".repeat(100)))
+            assertEquals(112, typedColumn)
 
-            assertTrue(editor.canUndo())
-            repeat(100) { if (editor.canUndo()) editor.undo() }
-            assertTrue(editor.text.length < 112)
-            assertTrue(editor.canRedo())
-            repeat(100) { if (editor.canRedo()) editor.redo() }
-            assertEquals(112, editor.text.length)
+            var canUndo = false
+            var undoneLength = 0
+            instrumentation.runOnMainSync {
+                canUndo = editor.canUndo()
+                repeat(100) { if (editor.canUndo()) editor.undo() }
+                undoneLength = editor.text.length
+            }
+            awaitEditorLayout(instrumentation, editor)
+            assertTrue(canUndo)
+            assertTrue(undoneLength < 112)
+
+            var canRedo = false
+            var redoneLength = 0
+            instrumentation.runOnMainSync {
+                canRedo = editor.canRedo()
+                repeat(100) { if (editor.canRedo()) editor.redo() }
+                redoneLength = editor.text.length
+            }
+            awaitEditorLayout(instrumentation, editor)
+            assertTrue(canRedo)
+            assertEquals(112, redoneLength)
 
             val memoryInfo = Debug.MemoryInfo()
             Debug.getMemoryInfo(memoryInfo)
             Log.i(
                 "MBCS_PERF_ADAPTIVE",
-                "repeatedTyping edits=100 editMs=$editMillis finalChars=${editor.text.length} pssKb=${memoryInfo.totalPss}",
+                "repeatedTyping edits=100 editMs=$editMillis finalChars=$redoneLength pssKb=${memoryInfo.totalPss}",
             )
         }
     }
@@ -51,30 +82,56 @@ class EditorPerformanceBaselineTest {
         val measurements = mutableListOf<String>()
         val sizes = listOf(1_024, 64 * 1_024, 256 * 1_024, 512 * 1_024)
 
-        withAttachedEditor { editor ->
-            editor.setEditorLanguage(StudioCodeLanguage(StudioFileLanguage.PLAIN_TEXT))
+        withAttachedEditor { instrumentation, editor ->
+            instrumentation.runOnMainSync {
+                editor.setEditorLanguage(StudioCodeLanguage(StudioFileLanguage.PLAIN_TEXT))
+            }
             sizes.forEach { size ->
                 val source = buildString(size) { repeat(size) { append('x') } }
-                val loadStart = SystemClock.elapsedRealtimeNanos()
-                editor.setText(source)
-                val loadMillis =
-                    (SystemClock.elapsedRealtimeNanos() - loadStart) / 1_000_000.0
+                var loadMillis = 0.0
+                instrumentation.runOnMainSync {
+                    val loadStart = SystemClock.elapsedRealtimeNanos()
+                    editor.setText(source)
+                    loadMillis =
+                        (SystemClock.elapsedRealtimeNanos() - loadStart) / 1_000_000.0
+                }
+                awaitEditorLayout(instrumentation, editor)
+                var loadedLength = 0
+                instrumentation.runOnMainSync {
+                    loadedLength = editor.text.length
+                }
 
                 val cursorColumn = size / 2
                 assertTrue(cursorColumn >= 0)
-                assertTrue(cursorColumn <= editor.text.length)
+                assertTrue(cursorColumn <= loadedLength)
 
-                val editStart = SystemClock.elapsedRealtimeNanos()
-                editor.setSelection(0, cursorColumn)
-                val cursorPosition = editor.cursor.left()
-                assertEquals(0, cursorPosition.line)
-                assertEquals(cursorColumn, cursorPosition.column)
-                assertTrue(cursorPosition.column <= editor.text.length)
-                editor.insertText("y", 1)
-                val editMillis =
-                    (SystemClock.elapsedRealtimeNanos() - editStart) / 1_000_000.0
+                instrumentation.runOnMainSync {
+                    editor.setSelection(0, cursorColumn)
+                }
+                awaitEditorLayout(instrumentation, editor)
+                var cursorLine = 0
+                var cursorPositionColumn = 0
+                instrumentation.runOnMainSync {
+                    val cursorPosition = editor.cursor.left()
+                    cursorLine = cursorPosition.line
+                    cursorPositionColumn = cursorPosition.column
+                }
+                assertEquals(0, cursorLine)
+                assertEquals(cursorColumn, cursorPositionColumn)
+                assertTrue(cursorPositionColumn <= loadedLength)
 
-                assertEquals(size + 1, editor.text.length)
+                var editedLength = 0
+                var editMillis = 0.0
+                instrumentation.runOnMainSync {
+                    val editStart = SystemClock.elapsedRealtimeNanos()
+                    editor.insertText("y", 1)
+                    editMillis =
+                        (SystemClock.elapsedRealtimeNanos() - editStart) / 1_000_000.0
+                    editedLength = editor.text.length
+                }
+                awaitEditorLayout(instrumentation, editor)
+
+                assertEquals(size + 1, editedLength)
                 val memoryInfo = Debug.MemoryInfo()
                 Debug.getMemoryInfo(memoryInfo)
                 measurements +=
@@ -86,12 +143,45 @@ class EditorPerformanceBaselineTest {
         Log.i("MBCS_PERF_BASELINE", measurements.joinToString(separator = " | "))
     }
 
-    /**
-     * Sora's layout engine expects a real attached, measured view. Constructing a
-     * CodeEditor from the application context alone skips that lifecycle and can
-     * crash in LineBreakLayout on older Android releases.
-     */
-    private fun withAttachedEditor(block: (CodeEditor) -> Unit) {
+    private fun awaitEditorLayout(
+        instrumentation: Instrumentation,
+        editor: CodeEditor,
+    ) {
+        val deadline = SystemClock.elapsedRealtime() + 5_000
+        while (true) {
+            var ready = false
+            instrumentation.runOnMainSync {
+                editor.requestLayout()
+                editor.layout(
+                    editor.left,
+                    editor.top,
+                    editor.left + editor.measuredWidth,
+                    editor.top + editor.measuredHeight,
+                )
+                ready = editor.isAttachedToWindow &&
+                    editor.isEditable &&
+                    editor.width > 0 &&
+                    editor.height > 0
+            }
+            if (ready) {
+                return
+            }
+            val remainingMillis = deadline - SystemClock.elapsedRealtime()
+            if (remainingMillis <= 0) {
+                throw AssertionError("Sora editor layout did not become ready")
+            }
+            try {
+                Thread.sleep(minOf(20L, remainingMillis))
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw AssertionError("Sora editor layout polling was interrupted", interrupted)
+            }
+        }
+    }
+
+    private fun withAttachedEditor(
+        block: (Instrumentation, CodeEditor) -> Unit,
+    ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val activity = instrumentation.startActivitySync(
@@ -111,14 +201,10 @@ class EditorPerformanceBaselineTest {
                     ),
                 )
             }
-
             instrumentation.waitForIdleSync()
-            instrumentation.runOnMainSync {
-                val attachedEditor = requireNotNull(editor)
-                assertTrue("Editor view was not laid out", attachedEditor.width > 0)
-                assertTrue("Editor view was not laid out", attachedEditor.height > 0)
-                block(attachedEditor)
-            }
+            val attachedEditor = requireNotNull(editor)
+            awaitEditorLayout(instrumentation, attachedEditor)
+            block(instrumentation, attachedEditor)
         } finally {
             instrumentation.runOnMainSync {
                 editor?.let { view ->
