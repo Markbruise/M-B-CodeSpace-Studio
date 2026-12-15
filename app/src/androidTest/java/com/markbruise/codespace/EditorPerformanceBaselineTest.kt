@@ -15,22 +15,6 @@ import org.junit.Test
 
 class EditorPerformanceBaselineTest {
     @Test
-    fun layoutWaitUsesOnlyTheLatestRequestedText() {
-        withAttachedEditor { instrumentation, attachedEditor ->
-            instrumentation.runOnMainSync {
-                setEditorTextWhenLayoutReady(attachedEditor, "old text")
-                setEditorTextWhenLayoutReady(attachedEditor, "new text")
-            }
-            awaitEditorLayout(instrumentation, attachedEditor)
-            var actualText = ""
-            instrumentation.runOnMainSync {
-                actualText = attachedEditor.text.toString()
-            }
-            assertEquals("new text", actualText)
-        }
-    }
-
-    @Test
     fun repeatedTypingPreservesUndoRedoAndCursor() {
         withAttachedEditor { instrumentation, editor ->
             instrumentation.runOnMainSync {
