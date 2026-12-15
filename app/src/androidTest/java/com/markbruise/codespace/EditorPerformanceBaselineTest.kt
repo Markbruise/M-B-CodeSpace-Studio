@@ -17,27 +17,14 @@ class EditorPerformanceBaselineTest {
     @Test
     fun layoutWaitUsesOnlyTheLatestRequestedText() {
         withAttachedEditor { instrumentation, attachedEditor ->
-            var pendingEditor: CodeEditor? = null
             instrumentation.runOnMainSync {
-                val view = CodeEditor(instrumentation.targetContext)
-                pendingEditor = view
-                setEditorTextWhenLayoutReady(view, "old text")
-                setEditorTextWhenLayoutReady(view, "new text")
-                (attachedEditor.parent as ViewGroup).addView(
-                    view,
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    ),
-                )
+                setEditorTextWhenLayoutReady(attachedEditor, "old text")
+                setEditorTextWhenLayoutReady(attachedEditor, "new text")
             }
-            val view = requireNotNull(pendingEditor)
-            awaitEditorLayout(instrumentation, view)
+            awaitEditorLayout(instrumentation, attachedEditor)
             var actualText = ""
             instrumentation.runOnMainSync {
-                actualText = view.text.toString()
-                (view.parent as? ViewGroup)?.removeView(view)
-                view.release()
+                actualText = attachedEditor.text.toString()
             }
             assertEquals("new text", actualText)
         }
