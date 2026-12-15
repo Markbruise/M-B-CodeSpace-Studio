@@ -172,7 +172,7 @@ class IsolatedExecutionProbeService : Service() {
 
     private fun isExpectedAppPrivatePath(candidate: String, expected: String): Boolean =
         candidate.isNotBlank() && candidate.length <= MAX_PATH_LENGTH &&
-            candidate == expected && '\\u0000' !in candidate
+            candidate == expected && '\u0000' !in candidate
 
     private fun isValidProbePath(path: String): Boolean =
         path.isNotBlank() && path.length <= MAX_PATH_LENGTH && '\u0000' !in path
