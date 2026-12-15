@@ -61,7 +61,7 @@ class SecureExecutionInstrumentationTest {
                 connected.countDown()
             }
 
-            override fun onServiceDisconnected(name: ComponentName?, binder: IBinder?) {}
+            override fun onServiceDisconnected(name: ComponentName?) {}
         }
         assertTrue(context.bindService(Intent(context, SecureExecutionService::class.java), connection, Context.BIND_AUTO_CREATE))
         try {
