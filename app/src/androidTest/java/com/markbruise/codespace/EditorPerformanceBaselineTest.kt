@@ -16,18 +16,14 @@ import org.junit.Test
 class EditorPerformanceBaselineTest {
     @Test
     fun layoutWaitUsesOnlyTheLatestRequestedText() {
-        withAttachedEditor { instrumentation, _ ->
+        withAttachedEditor { instrumentation, attachedEditor ->
             var pendingEditor: CodeEditor? = null
-            val activity = instrumentation.startActivitySync(
-                Intent(instrumentation.targetContext, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
             instrumentation.runOnMainSync {
                 val view = CodeEditor(instrumentation.targetContext)
                 pendingEditor = view
                 setEditorTextWhenLayoutReady(view, "old text")
                 setEditorTextWhenLayoutReady(view, "new text")
-                activity.addContentView(
+                (attachedEditor.parent as ViewGroup).addView(
                     view,
                     FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -42,7 +38,6 @@ class EditorPerformanceBaselineTest {
                 actualText = view.text.toString()
                 (view.parent as? ViewGroup)?.removeView(view)
                 view.release()
-                activity.finish()
             }
             assertEquals("new text", actualText)
         }
@@ -183,7 +178,6 @@ class EditorPerformanceBaselineTest {
     ) {
         val deadline = SystemClock.elapsedRealtime() + 5_000
         while (true) {
-            instrumentation.waitForIdleSync()
             var ready = false
             instrumentation.runOnMainSync {
                 editor.requestLayout()
@@ -199,11 +193,17 @@ class EditorPerformanceBaselineTest {
                     editor.height > 0
             }
             if (ready) {
-                instrumentation.waitForIdleSync()
                 return
             }
-            if (SystemClock.elapsedRealtime() >= deadline) {
+            val remainingMillis = deadline - SystemClock.elapsedRealtime()
+            if (remainingMillis <= 0) {
                 throw AssertionError("Sora editor layout did not become ready")
+            }
+            try {
+                Thread.sleep(minOf(20L, remainingMillis))
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw AssertionError("Sora editor layout polling was interrupted", interrupted)
             }
         }
     }
