@@ -171,6 +171,50 @@ class SecureExecutionInstrumentationTest {
         }
     }
 
+
+    @Test
+    fun isolatedProbeHasDistinctUidAndCannotReadAppPrivateFiles() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val secretFile = java.io.File(context.filesDir, "isolated-probe-secret.txt")
+        secretFile.writeText("must-not-be-readable-from-isolated-uid")
+        val connected = CountDownLatch(1)
+        var remote: IIsolatedExecutionProbe? = null
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                remote = IIsolatedExecutionProbe.Stub.asInterface(binder)
+                connected.countDown()
+            }
+
+            override fun onServiceDisconnected(name: ComponentName?) {
+                remote = null
+            }
+        }
+        try {
+            assertTrue(
+                context.bindService(
+                    Intent(context, IsolatedExecutionProbeService::class.java),
+                    connection,
+                    Context.BIND_AUTO_CREATE,
+                ),
+            )
+            assertTrue("Isolated probe service did not connect.", connected.await(5, TimeUnit.SECONDS))
+            val result = checkNotNull(remote).inspectAppPrivatePath(secretFile.absolutePath)
+            assertTrue(result.getBoolean("success"))
+            assertNotEquals("Executor must run under a distinct OS UID.", Process.myUid(), result.getInt("uid"))
+            assertEquals(
+                "Android isolated UID must not read the app-private secret.",
+                false,
+                result.getBoolean("appPrivatePathReadable"),
+            )
+        } finally {
+            try {
+                context.unbindService(connection)
+            } catch (_: IllegalArgumentException) {
+            }
+            secretFile.delete()
+        }
+    }
+
     private fun connectedLatch(latch: CountDownLatch) {
         latch.countDown()
     }
