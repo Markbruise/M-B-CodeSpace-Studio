@@ -25,6 +25,12 @@
             android:enabled="true"
             android:exported="false"
             android:process=":execution" />
+        <service
+            android:name=".IsolatedExecutionProbeService"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":isolated_execution" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
