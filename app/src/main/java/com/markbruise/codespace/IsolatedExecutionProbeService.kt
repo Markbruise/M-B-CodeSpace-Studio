@@ -56,14 +56,16 @@ class IsolatedExecutionProbeService : Service() {
             }
 
             var writable = false
+            var createdByProbe = false
             try {
-                writable = target.createNewFile()
+                createdByProbe = target.createNewFile()
+                writable = createdByProbe
             } catch (_: IOException) {
                 writable = false
             } catch (_: SecurityException) {
                 writable = false
             } finally {
-                if (target.exists()) target.delete()
+                if (createdByProbe) target.delete()
             }
 
             return Bundle().apply {
