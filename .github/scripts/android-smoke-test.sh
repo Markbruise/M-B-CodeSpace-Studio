@@ -104,5 +104,5 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
         if [ -n "$adaptive_performance_log" ]; then
           printf '%s\n' "$adaptive_performance_log"
         fi
-    } >> "${GITHUB_STEP_SUMMARY:-}"
+    } >> "$GITHUB_STEP_SUMMARY"
 fi
