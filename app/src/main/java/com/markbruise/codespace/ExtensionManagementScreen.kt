@@ -107,7 +107,7 @@ fun ExtensionManagementScreen(
                 try {
                     reloadLocalState()
                 } catch (reloadError: Exception) {
-                if (reloadError is CancellationException) throw reloadError
+                    if (reloadError is CancellationException) throw reloadError
                     errorMessage += " Registry refresh failed: ${reloadError.message ?: "unknown error"}"
                 }
             } finally {
@@ -137,7 +137,7 @@ fun ExtensionManagementScreen(
         try {
             reloadLocalState()
         } catch (error: Exception) {
-                if (error is CancellationException) throw error
+            if (error is CancellationException) throw error
             errorMessage = error.message ?: "Could not load extension data."
         } finally {
             loading = false
@@ -158,7 +158,7 @@ fun ExtensionManagementScreen(
                         CatalogEntry(marketplace.catalogUrl, marketplace.name, it)
                     }
                 } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                    if (error is CancellationException) throw error
                     failures += "${marketplace.name}: ${error.message ?: "catalog unavailable"}"
                 }
             }
