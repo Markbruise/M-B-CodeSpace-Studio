@@ -66,7 +66,7 @@ fun AiStudioScreen(
             files.clear()
             files.addAll(withContext(Dispatchers.IO) { projectStore.listFiles() })
         } catch (error: Exception) {
-                if (error is CancellationException) throw error
+            if (error is CancellationException) throw error
             errorMessage = error.message ?: "Could not load project files."
         } finally {
             loadingFiles = false
@@ -131,7 +131,7 @@ fun AiStudioScreen(
                                 fileContext = contents
                                 contextRevision += 1
                             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                                if (error is CancellationException) throw error
                                 errorMessage = error.message ?: "Could not read the selected file."
                             } finally {
                                 busy = false
@@ -165,7 +165,7 @@ fun AiStudioScreen(
                                 errorMessage = null
                                 confirmGeneratedProject = true
                             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                                if (error is CancellationException) throw error
                                 errorMessage = error.message ?: "Could not read the generated project files."
                             }
                         },
@@ -195,7 +195,7 @@ fun AiStudioScreen(
                                     infoMessage = "Saved $path. Review changes in the workspace before running it."
                                     onProjectFilesChanged()
                                 } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                                    if (error is CancellationException) throw error
                                     errorMessage = error.message ?: "Could not save the edited file."
                                 } finally {
                                     busy = false
@@ -262,7 +262,7 @@ fun AiStudioScreen(
                                     infoMessage = "Created ${generatedFiles.size} files in $generatedFolderName."
                                     onProjectFilesChanged()
                                 } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                                    if (error is CancellationException) throw error
                                     errorMessage = error.message ?: "Could not create the generated files."
                                 } finally {
                                     busy = false
