@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,11 +101,13 @@ fun ExtensionManagementScreen(
             try {
                 operation()
                 reloadLocalState()
-            } catch (error: IOException) {
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
                 errorMessage = error.message ?: "The extension operation failed."
                 try {
                     reloadLocalState()
-                } catch (reloadError: IOException) {
+                } catch (reloadError: Exception) {
+                if (reloadError is CancellationException) throw reloadError
                     errorMessage += " Registry refresh failed: ${reloadError.message ?: "unknown error"}"
                 }
             } finally {
@@ -133,7 +136,8 @@ fun ExtensionManagementScreen(
         loading = true
         try {
             reloadLocalState()
-        } catch (error: IOException) {
+        } catch (error: Exception) {
+                if (error is CancellationException) throw error
             errorMessage = error.message ?: "Could not load extension data."
         } finally {
             loading = false
@@ -153,7 +157,8 @@ fun ExtensionManagementScreen(
                     entries += extensions.map {
                         CatalogEntry(marketplace.catalogUrl, marketplace.name, it)
                     }
-                } catch (error: IOException) {
+                } catch (error: Exception) {
+                if (error is CancellationException) throw error
                     failures += "${marketplace.name}: ${error.message ?: "catalog unavailable"}"
                 }
             }
