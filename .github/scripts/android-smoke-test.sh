@@ -17,7 +17,7 @@ echo "Clearing previous Android logs..."
 adb logcat -c
 
 echo "Discovering launcher activity..."
-LAUNCHER_ACTIVITY="$("$AAPT" dump badging "$APK_PATH" | sed -n "s/^launchable-activity: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+LAUNCHER_ACTIVITY="$("$AAPT" dump badging "$APK_PATH" | sed -n "s/^launchable-activity: name='\([^']*\)'.*/\1/p" | head -n 1)"
 if [ -z "$LAUNCHER_ACTIVITY" ]; then
     echo "::error::Could not discover the APK launcher activity."
     exit 1
@@ -64,15 +64,15 @@ run_navigation_regression() {
     echo "Running AI Studio / Extensions navigation regression: $test_method..."
     local output
     output="$(adb shell am instrument -w -r -e class "com.markbruise.codespace.StudioNavigationTest#$test_method" "$instrumentation_component" 2>&1)" || {
-        printf '%s\\n' "$output"
+        printf '%s\n' "$output"
         return 1
     }
-    printf '%s\\n' "$output"
-    if printf '%s\\n' "$output" | grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_CODE: -[2-9][0-9]*'; then
+    printf '%s\n' "$output"
+    if printf '%s\n' "$output" | grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_CODE: -[2-9][0-9]*'; then
         echo "::error::Navigation regression failed: $test_method."
         return 1
     fi
-    if ! printf '%s\\n' "$output" | grep -Eq 'OK \\([1-9][0-9]* tests?\\)'; then
+    if ! printf '%s\n' "$output" | grep -Eq 'OK \([1-9][0-9]* tests?\)'; then
         echo "::error::Navigation regression did not report a successful JUnit summary: $test_method."
         return 1
     fi
