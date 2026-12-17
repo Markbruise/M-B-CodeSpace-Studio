@@ -48,6 +48,25 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      # Pre-download the API 30 SDK packages with retries. The emulator
+      # action also requests these packages; prewarming avoids a transient
+      # sdkmanager ZIP read failure aborting the emulator before boot.
+      - name: Prepare Android SDK packages for API 30
+        if: always()
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            yes | sdkmanager --licenses >/dev/null || true
+            if sdkmanager --install 'build-tools;37.0.0' platform-tools 'platforms;android-30'; then
+              echo "Android API 30 SDK packages are ready."
+              exit 0
+            fi
+            echo "SDK download attempt $attempt failed; retrying..."
+            sleep $((attempt * 15))
+          done
+          echo "::error::Could not prepare Android API 30 SDK packages after three attempts."
+          exit 1
+
       - name: Boot emulator and run smoke test
         uses: reactivecircus/android-emulator-runner@v2
         with:
