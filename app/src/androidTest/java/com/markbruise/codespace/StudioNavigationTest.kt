@@ -99,6 +99,25 @@ class StudioNavigationTest {
     }
 
     @Test
+    fun aiStudioNavigationOpensAndRendersWithoutCrashing() {
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("main.py").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithContentDescription("Main navigation").performClick()
+        composeRule.onNodeWithText("AI Studio").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 8_000) {
+            composeRule.onAllNodesWithText(
+                "Provider configuration, chat, coding tasks, and reviewed file edits",
+            ).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(
+            "Provider configuration, chat, coding tasks, and reviewed file edits",
+        ).assertIsDisplayed()
+        composeRule.onNodeWithText("GitHub Copilot").assertIsDisplayed()
+    }
+
+    @Test
     fun extensionManagementIsReachableAndRejectsInsecureMarketplaceUrls() {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithContentDescription("Open extensions")
