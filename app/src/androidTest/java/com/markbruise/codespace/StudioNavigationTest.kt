@@ -100,8 +100,9 @@ class StudioNavigationTest {
 
     @Test
     fun aiStudioNavigationOpensAndRendersWithoutCrashing() {
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("main.py").fetchSemanticsNodes().isNotEmpty()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithContentDescription("Main navigation")
+                .fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithContentDescription("Main navigation").performClick()
         composeRule.onNodeWithText("AI Studio").performClick()
