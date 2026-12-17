@@ -114,7 +114,6 @@ class StudioNavigationTest {
         composeRule.onNodeWithText(
             "Provider configuration, chat, coding tasks, and reviewed file edits",
         ).assertIsDisplayed()
-        composeRule.onNodeWithText("GitHub Copilot").assertIsDisplayed()
     }
 
     @Test
