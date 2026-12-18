@@ -104,14 +104,17 @@ class StudioNavigationTest {
             composeRule.onAllNodesWithContentDescription("Main navigation")
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithContentDescription("Main navigation").performClick()
-        composeRule.onNodeWithText("AI Studio").performClick()
 
-        composeRule.waitUntil(timeoutMillis = 8_000) {
-            composeRule.onAllNodesWithText(
-                "Provider configuration, chat, coding tasks, and reviewed file edits",
-            ).fetchSemanticsNodes().isNotEmpty()
-        }
+        // Freeze Compose's test clock before navigation so NavHost transitions
+        // cannot race the test's measure/semantics synchronization on API 21/30.
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithContentDescription("Main navigation").performClick()
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.onNodeWithText("AI Studio").performClick()
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithText(
             "Provider configuration, chat, coding tasks, and reviewed file edits",
         ).assertIsDisplayed()
