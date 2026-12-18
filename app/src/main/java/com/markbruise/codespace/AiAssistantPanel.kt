@@ -93,8 +93,10 @@ fun AiAssistantPanel(
         }
     }
 
+    // AiStudioScreen owns the single bounded vertical scroll container.
+    // A nested fillMaxSize + verticalScroll here causes unbounded-height measurement.
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp),
+        Modifier.fillMaxWidth().padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("AI Studio", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
