@@ -126,7 +126,11 @@ class StudioNavigationTest {
             composeRule.onAllNodesWithContentDescription("Open extensions")
                 .fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithContentDescription("Open extensions").performClick()
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Manage packages and catalogs").assertIsDisplayed()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithText("No extensions installed.")
