@@ -12,6 +12,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.lifecycleScope
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private val startupUpdateManifest = mutableStateOf<RemoteUpdateManifest?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -33,6 +36,7 @@ class MainActivity : ComponentActivity() {
                 aiAssistantService = studioApplication.aiAssistantService,
                 extensionManager = studioApplication.extensionManager,
                 updateCenterRepository = studioApplication.updateCenterRepository,
+                startupUpdateManifest = startupUpdateManifest.value,
             )
         }
         automaticallyCheckForUpdates(studioApplication)
@@ -44,6 +48,7 @@ class MainActivity : ComponentActivity() {
                 val manifest = withContext(Dispatchers.IO) {
                     application.updateCenterRepository.checkIfDue(BuildConfig.VERSION_NAME)
                 } ?: return@launch
+                startupUpdateManifest.value = manifest
                 if (manifest.isNewerThan(BuildConfig.VERSION_NAME)) {
                     postUpdateNotification(manifest.version)
                 }
