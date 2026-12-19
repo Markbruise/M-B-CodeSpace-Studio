@@ -55,9 +55,20 @@ class MainActivity : ComponentActivity() {
             } catch (error: IOException) {
                 android.util.Log.w(
                     UPDATE_NOTIFICATION_CHANNEL,
-                    "Automatic update check failed; the Update Center can retry.",
+                    "Automatic update check failed; using cached release information when available.",
                     error,
                 )
+                try {
+                    startupUpdateManifest.value = withContext(Dispatchers.IO) {
+                        application.updateCenterRepository.availableManifest()
+                    }
+                } catch (cacheError: IOException) {
+                    android.util.Log.w(
+                        UPDATE_NOTIFICATION_CHANNEL,
+                        "No cached release information is available.",
+                        cacheError,
+                    )
+                }
             }
         }
     }
