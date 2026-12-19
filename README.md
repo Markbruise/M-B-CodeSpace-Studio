@@ -148,9 +148,14 @@ cannot verify provider policies.
 
 ## Cloud Update Center
 
-The Update Center checks the public latest GitHub Release when the app starts
-and no more than once per 24 hours; users can also check on demand. Checks use
-the fixed M-B CodeSpace Studio GitHub repository. The release manifest itself
+The Update Center checks the public latest GitHub Release asynchronously on
+every app startup and also supports manual checks. An in-app release dialog
+shows the published release notes (including fixes and improvements) once per
+release version. Releases declare a minimum supported app version; when a
+newer minimum is enforced, the app opens the Update Center as a blocking
+screen until the required update is installed. Failed/offline checks never
+block normal app startup. Checks use the fixed M-B CodeSpace Studio GitHub
+repository. The release manifest itself
 must match GitHub's published SHA-256 asset digest. APK, template catalog, and
 AI provider model-catalog downloads are HTTPS-only, restricted to the same
 versioned GitHub Release, size-bounded, and checked against the manifest's
@@ -164,7 +169,8 @@ recommendations only and do not replace user endpoints, provider selection, or
 credentials. Neither remote catalog can install application code.
 
 An APK is checked for its digest, package ID, and newer version before it is
-handed to Android through a scoped `FileProvider` URI. Android's package
+handed to Android through a scoped `FileProvider` URI. Release notices are
+dismissed per version so the same changelog is not repeatedly shown. Android's package
 installer validates the APK signature and asks the user to approve the
 installation. If the device requires permission to install from this app,
 Android opens its own permission settings; Studio never silently installs an
