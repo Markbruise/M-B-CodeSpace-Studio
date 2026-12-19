@@ -278,6 +278,7 @@ private fun StudioNavigation(
                 TextButton(
                     onClick = {
                         if (isMandatoryUpdate) {
+                            showReleaseNotice = false
                             forceUpdateCenter = true
                         } else if (hasNewerRelease) {
                             dismissReleaseNotice()
