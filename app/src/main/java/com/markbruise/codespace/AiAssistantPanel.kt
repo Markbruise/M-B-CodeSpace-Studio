@@ -203,7 +203,7 @@ fun AiAssistantPanel(
                                         service.connectionDetails(providerId)
                                     }
                                 } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                                    if (error is CancellationException) throw error
                                     errorMessage = error.message ?: "Could not save AI provider settings."
                                 } finally {
                                     busy = false
@@ -223,7 +223,7 @@ fun AiAssistantPanel(
                                     apiKey = ""
                                     response = null
                                 } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                                    if (error is CancellationException) throw error
                                     errorMessage = error.message ?: "Could not disconnect the AI provider."
                                 } finally {
                                     busy = false
@@ -392,7 +392,7 @@ fun AiAssistantPanel(
                                     userContext = ""
                                 }
                             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                                if (error is CancellationException) throw error
                                 errorMessage = error.message ?: "The AI provider request failed."
                             } finally {
                                 busy = false
