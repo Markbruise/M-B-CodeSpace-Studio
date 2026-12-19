@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val manifest = withContext(Dispatchers.IO) {
-                    application.updateCenterRepository.checkIfDue(BuildConfig.VERSION_NAME)
+                    application.updateCenterRepository.checkForUpdates(BuildConfig.VERSION_NAME)
                 } ?: return@launch
                 startupUpdateManifest.value = manifest
                 if (manifest.isNewerThan(BuildConfig.VERSION_NAME)) {
