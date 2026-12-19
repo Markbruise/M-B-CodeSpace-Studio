@@ -41,6 +41,7 @@ class UpdateCenterTest {
         assertEquals("https://github.com/Markbruise/M-B-CodeSpace-Studio/releases/tag/v2.3.4", manifest.releaseNotesUrl)
         assertTrue(manifest.isNewerThan("2.3.3"))
         assertFalse(manifest.isNewerThan("2.3.4"))
+        assertTrue(manifest.isNewerThan("2.3.3-testing"))
     }
 
     @Test
