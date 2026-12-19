@@ -655,6 +655,7 @@ class UpdateCenterRepository(
         private const val MAX_CATALOG_BYTES = 1024 * 1024
         private const val MAX_APK_BYTES = 128 * 1024 * 1024
         private const val MAX_HISTORY_ENTRIES = 30
+        private const val MAX_RELEASE_NOTES_CHARS = 6_000
 
         fun parseManifest(text: String): RemoteUpdateManifest {
             val json = try {
