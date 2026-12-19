@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
             try {
                 val manifest = withContext(Dispatchers.IO) {
                     application.updateCenterRepository.checkForUpdates(BuildConfig.VERSION_NAME)
-                } ?: return@launch
+                }
                 startupUpdateManifest.value = manifest
                 startupUpdateCheckSucceeded.value = true
                 if (manifest.isNewerThan(BuildConfig.VERSION_NAME)) {
