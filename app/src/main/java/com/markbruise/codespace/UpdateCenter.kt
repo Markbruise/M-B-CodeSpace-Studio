@@ -30,7 +30,7 @@ data class RemoteUpdateManifest(
     val releaseNotes: String = "",
 ) {
     fun isMandatoryFor(versionName: String): Boolean =
-        minimumSupportedVersion?.let { compareExtensionVersions(it, versionName) > 0 } == true
+        minimumSupportedVersion?.let { compareExtensionVersions(it, versionName.substringBefore('-')) > 0 } == true
     val releaseNotesUrl: String
         get() = "$RELEASES_ROOT/tag/v$version"
 
@@ -38,7 +38,7 @@ data class RemoteUpdateManifest(
         "$RELEASES_ROOT/download/v$version/${asset.name}"
 
     fun isNewerThan(versionName: String): Boolean =
-        compareExtensionVersions(version, versionName) > 0
+        compareExtensionVersions(version, versionName.substringBefore('-')) > 0
 }
 
 private fun copyAndHashBounded(input: InputStream, output: java.io.OutputStream, maximumBytes: Int): String {
@@ -457,7 +457,7 @@ class UpdateCenterRepository(
     @Throws(IOException::class)
     fun downloadVerifiedApk(manifest: RemoteUpdateManifest): File {
         verifyManifestForCurrentRelease(manifest)
-        if (!manifest.isNewerThan(BuildConfig.VERSION_NAME)) {
+        if (!manifest.isNewerThan(BuildConfig.VERSION_NAME.substringBefore('-'))) {
             throw IOException("The available APK is not newer than the installed Studio version.")
         }
         ensureDirectory(downloadDirectory)
@@ -838,7 +838,7 @@ fun installVerifiedApk(context: Context, apkFile: File, expectedSha256: String):
     val packageInfo = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
         ?: throw IOException("Android could not inspect the downloaded APK.")
     if (packageInfo.packageName != BuildConfig.APPLICATION_ID ||
-        packageInfo.versionName?.let { compareExtensionVersions(it, BuildConfig.VERSION_NAME) > 0 } != true
+        packageInfo.versionName?.let { compareExtensionVersions(it, BuildConfig.VERSION_NAME.substringBefore('-')) > 0 } != true
     ) {
         throw IOException("The APK is not a newer M-B CodeSpace Studio package.")
     }
