@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -74,7 +75,8 @@ fun AiAssistantPanel(
             try {
                 val current = withContext(Dispatchers.IO) { service.connectionDetails() }
                 providerId = current.providerId
-            } catch (error: java.io.IOException) {
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
                 errorMessage = error.message ?: "Could not read the AI provider settings."
             }
         }
@@ -87,7 +89,8 @@ fun AiAssistantPanel(
                 details = current
                 endpoint = current.endpoint.ifBlank { providerEndpoint(providerId) }
                 model = current.model.ifBlank { providerModel(providerId) }
-            } catch (error: java.io.IOException) {
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
                 errorMessage = error.message ?: "Could not read the AI provider settings."
             }
         }
@@ -199,7 +202,8 @@ fun AiAssistantPanel(
                                     details = withContext(Dispatchers.IO) {
                                         service.connectionDetails(providerId)
                                     }
-                                } catch (error: java.io.IOException) {
+                                } catch (error: Exception) {
+                if (error is CancellationException) throw error
                                     errorMessage = error.message ?: "Could not save AI provider settings."
                                 } finally {
                                     busy = false
@@ -218,7 +222,8 @@ fun AiAssistantPanel(
                                     details = AiConnectionDetails("", "", false, providerId)
                                     apiKey = ""
                                     response = null
-                                } catch (error: java.io.IOException) {
+                                } catch (error: Exception) {
+                if (error is CancellationException) throw error
                                     errorMessage = error.message ?: "Could not disconnect the AI provider."
                                 } finally {
                                     busy = false
@@ -386,7 +391,8 @@ fun AiAssistantPanel(
                                     chatHistory.add(AiChatTurn(chatMessage, generated))
                                     userContext = ""
                                 }
-                            } catch (error: java.io.IOException) {
+                            } catch (error: Exception) {
+                if (error is CancellationException) throw error
                                 errorMessage = error.message ?: "The AI provider request failed."
                             } finally {
                                 busy = false
