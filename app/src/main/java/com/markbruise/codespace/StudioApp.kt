@@ -111,6 +111,7 @@ private fun StudioNavigation(
     }
     val isMandatoryUpdate =
         startupUpdateCheckSucceeded &&
+            !BuildConfig.DEBUG &&
             startupUpdateManifest?.isMandatoryFor(BuildConfig.VERSION_NAME) == true
     val hasNewerRelease = startupUpdateManifest?.isNewerThan(BuildConfig.VERSION_NAME) == true
 
