@@ -49,6 +49,7 @@ fun StudioApp(
     extensionManager: ExtensionManager,
     updateCenterRepository: UpdateCenterRepository,
     startupUpdateManifest: RemoteUpdateManifest? = null,
+    startupUpdateCheckSucceeded: Boolean = false,
 ) {
     val settingsViewModel: ThemeSettingsViewModel =
         viewModel(factory = ThemeSettingsViewModel.Factory(settingsRepository))
@@ -74,6 +75,7 @@ fun StudioApp(
                     extensionManager = extensionManager,
                     updateCenterRepository = updateCenterRepository,
                     startupUpdateManifest = startupUpdateManifest,
+                    startupUpdateCheckSucceeded = startupUpdateCheckSucceeded,
                     onThemeModeSelected = settingsViewModel::setThemeMode,
                     onRetrySettings = settingsViewModel::retryLoading,
                 )
@@ -91,6 +93,7 @@ private fun StudioNavigation(
     extensionManager: ExtensionManager,
     updateCenterRepository: UpdateCenterRepository,
     startupUpdateManifest: RemoteUpdateManifest?,
+    startupUpdateCheckSucceeded: Boolean,
     onThemeModeSelected: (ThemeMode) -> Unit,
     onRetrySettings: () -> Unit,
 ) {
@@ -106,7 +109,9 @@ private fun StudioNavigation(
     val releasePreferences = remember(context) {
         context.getSharedPreferences("release-notices", android.content.Context.MODE_PRIVATE)
     }
-    val isMandatoryUpdate = startupUpdateManifest?.isMandatoryFor(BuildConfig.VERSION_NAME) == true
+    val isMandatoryUpdate =
+        startupUpdateCheckSucceeded &&
+            startupUpdateManifest?.isMandatoryFor(BuildConfig.VERSION_NAME) == true
     val hasNewerRelease = startupUpdateManifest?.isNewerThan(BuildConfig.VERSION_NAME) == true
 
     LaunchedEffect(startupUpdateManifest) {
