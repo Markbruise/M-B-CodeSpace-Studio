@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val startupUpdateManifest = mutableStateOf<RemoteUpdateManifest?>(null)
+    private val startupUpdateCheckSucceeded = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,6 +38,7 @@ class MainActivity : ComponentActivity() {
                 extensionManager = studioApplication.extensionManager,
                 updateCenterRepository = studioApplication.updateCenterRepository,
                 startupUpdateManifest = startupUpdateManifest.value,
+                startupUpdateCheckSucceeded = startupUpdateCheckSucceeded.value,
             )
         }
         automaticallyCheckForUpdates(studioApplication)
@@ -49,6 +51,7 @@ class MainActivity : ComponentActivity() {
                     application.updateCenterRepository.checkForUpdates(BuildConfig.VERSION_NAME)
                 } ?: return@launch
                 startupUpdateManifest.value = manifest
+                startupUpdateCheckSucceeded.value = true
                 if (manifest.isNewerThan(BuildConfig.VERSION_NAME)) {
                     postUpdateNotification(manifest.version)
                 }
