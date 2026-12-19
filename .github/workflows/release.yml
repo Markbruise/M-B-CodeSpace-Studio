@@ -149,6 +149,9 @@ jobs:
           manifest = {
               "schemaVersion": 1,
               "version": version,
+              # Every published release is the minimum supported version by default.
+              # A later policy can explicitly relax this without changing the app.
+              "minimumSupportedVersion": version,
               **assets,
           }
           output = Path("app/build/outputs/update-center/update-manifest.json")

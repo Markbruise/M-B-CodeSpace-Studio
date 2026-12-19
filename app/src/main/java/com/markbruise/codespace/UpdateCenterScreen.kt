@@ -207,6 +207,14 @@ fun UpdateCenterScreen(
                     Text("Studio release", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     when {
                         currentManifest == null -> Text("Check GitHub Releases to load the remote version manifest.")
+                        appUpdateAvailable && BuildConfig.DEBUG -> {
+                            Text("Version ${currentManifest.version} is available.")
+                            Text(
+                                "This is a testing build. The production APK uses a different app identity and cannot replace this testing installation. Keep this build until a matching testing update is available. Export your projects before switching to the production app.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         appUpdateAvailable -> {
                             Text("Version ${currentManifest.version} is available.")
                             if (downloadedApk == null) {

@@ -2,7 +2,17 @@ name: Android Debug APK
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
+    paths:
+      - "app/**"
+      - "core/**"
+      - "feature/**"
+      - "gradle/**"
+      - "*.gradle.kts"
+      - "gradle.properties"
+      - "gradlew"
+      - ".github/workflows/android-debug-apk.yml"
+  pull_request:
     paths:
       - "app/**"
       - "core/**"
@@ -42,7 +52,7 @@ jobs:
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Build debug APK
-        run: ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
 
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v4

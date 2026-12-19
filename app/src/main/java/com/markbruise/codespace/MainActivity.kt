@@ -12,6 +12,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.lifecycleScope
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private val startupUpdateManifest = mutableStateOf<RemoteUpdateManifest?>(null)
+    private val startupUpdateCheckSucceeded = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -33,6 +37,8 @@ class MainActivity : ComponentActivity() {
                 aiAssistantService = studioApplication.aiAssistantService,
                 extensionManager = studioApplication.extensionManager,
                 updateCenterRepository = studioApplication.updateCenterRepository,
+                startupUpdateManifest = startupUpdateManifest.value,
+                startupUpdateCheckSucceeded = startupUpdateCheckSucceeded.value,
             )
         }
         automaticallyCheckForUpdates(studioApplication)
@@ -42,17 +48,30 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val manifest = withContext(Dispatchers.IO) {
-                    application.updateCenterRepository.checkIfDue(BuildConfig.VERSION_NAME)
-                } ?: return@launch
+                    application.updateCenterRepository.checkForUpdates(BuildConfig.VERSION_NAME)
+                }
+                startupUpdateManifest.value = manifest
+                startupUpdateCheckSucceeded.value = true
                 if (manifest.isNewerThan(BuildConfig.VERSION_NAME)) {
                     postUpdateNotification(manifest.version)
                 }
             } catch (error: IOException) {
                 android.util.Log.w(
                     UPDATE_NOTIFICATION_CHANNEL,
-                    "Automatic update check failed; the Update Center can retry.",
+                    "Automatic update check failed; using cached release information when available.",
                     error,
                 )
+                try {
+                    startupUpdateManifest.value = withContext(Dispatchers.IO) {
+                        application.updateCenterRepository.availableManifest()
+                    }
+                } catch (cacheError: IOException) {
+                    android.util.Log.w(
+                        UPDATE_NOTIFICATION_CHANNEL,
+                        "No cached release information is available.",
+                        cacheError,
+                    )
+                }
             }
         }
     }

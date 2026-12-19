@@ -3,7 +3,13 @@ package com.markbruise.codespace
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -14,6 +20,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.markbruise.codespace.core.designsystem.StudioTheme
 import com.markbruise.codespace.core.model.ThemeMode
 import com.markbruise.codespace.core.settings.SettingsRepository
@@ -40,6 +48,8 @@ fun StudioApp(
     aiAssistantService: AiAssistantService? = null,
     extensionManager: ExtensionManager,
     updateCenterRepository: UpdateCenterRepository,
+    startupUpdateManifest: RemoteUpdateManifest? = null,
+    startupUpdateCheckSucceeded: Boolean = false,
 ) {
     val settingsViewModel: ThemeSettingsViewModel =
         viewModel(factory = ThemeSettingsViewModel.Factory(settingsRepository))
@@ -64,6 +74,8 @@ fun StudioApp(
                     aiAssistantService = aiAssistantService,
                     extensionManager = extensionManager,
                     updateCenterRepository = updateCenterRepository,
+                    startupUpdateManifest = startupUpdateManifest,
+                    startupUpdateCheckSucceeded = startupUpdateCheckSucceeded,
                     onThemeModeSelected = settingsViewModel::setThemeMode,
                     onRetrySettings = settingsViewModel::retryLoading,
                 )
@@ -80,6 +92,8 @@ private fun StudioNavigation(
     aiAssistantService: AiAssistantService?,
     extensionManager: ExtensionManager,
     updateCenterRepository: UpdateCenterRepository,
+    startupUpdateManifest: RemoteUpdateManifest?,
+    startupUpdateCheckSucceeded: Boolean,
     onThemeModeSelected: (ThemeMode) -> Unit,
     onRetrySettings: () -> Unit,
 ) {
@@ -89,6 +103,33 @@ private fun StudioNavigation(
     var workspaceHasUnsavedChanges by remember { mutableStateOf(false) }
     var showUnsavedWarning by remember { mutableStateOf(false) }
     var showUpdateCenter by remember { mutableStateOf(false) }
+    var showReleaseNotice by remember { mutableStateOf(false) }
+    var forceUpdateCenter by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val releasePreferences = remember(context) {
+        context.getSharedPreferences("release-notices", android.content.Context.MODE_PRIVATE)
+    }
+    val isMandatoryUpdate =
+        startupUpdateCheckSucceeded &&
+            !BuildConfig.DEBUG &&
+            startupUpdateManifest?.isMandatoryFor(BuildConfig.VERSION_NAME) == true
+    val hasNewerRelease = startupUpdateManifest?.isNewerThan(BuildConfig.VERSION_NAME) == true
+
+    LaunchedEffect(startupUpdateManifest) {
+        val release = startupUpdateManifest ?: return@LaunchedEffect
+        val isRelevantRelease = hasNewerRelease || release.version == BuildConfig.VERSION_NAME
+        val lastSeenVersion = releasePreferences.getString("last_seen_release_version", null)
+        if (isRelevantRelease && lastSeenVersion != release.version) {
+            showReleaseNotice = true
+        }
+    }
+
+    fun dismissReleaseNotice() {
+        startupUpdateManifest?.let { release ->
+            releasePreferences.edit().putString("last_seen_release_version", release.version).apply()
+        }
+        showReleaseNotice = false
+    }
 
     fun navigate(route: String) {
         if (workspaceHasUnsavedChanges &&
@@ -114,6 +155,14 @@ private fun StudioNavigation(
         navigateHome()
     }
 
+    if (forceUpdateCenter) {
+        UpdateCenterScreen(
+            repository = updateCenterRepository,
+            extensionManager = extensionManager,
+            aiAssistantService = aiAssistantService,
+            onBack = { },
+        )
+    } else {
     NavHost(navController = navController, startDestination = HOME_ROUTE) {
         composable(HOME_ROUTE) {
             WorkspaceScreen(
@@ -201,6 +250,70 @@ private fun StudioNavigation(
                 StudioCapabilityScreen(BUILD_DEPLOY_ROUTE, ::navigateHome)
             }
         }
+    }
+    }
+    if (showReleaseNotice && startupUpdateManifest != null) {
+        val release = startupUpdateManifest
+        AlertDialog(
+            onDismissRequest = {
+                if (!isMandatoryUpdate) dismissReleaseNotice()
+            },
+            title = {
+                Text(
+                    when {
+                        isMandatoryUpdate -> "Important update required"
+                        hasNewerRelease -> "New M-B CodeSpace Studio version"
+                        else -> "What's new in M-B CodeSpace Studio"
+                    },
+                )
+            },
+            text = {
+                Column(
+                    modifier = androidx.compose.ui.Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text("Version ${release.version}")
+                    val notes = release.releaseNotes.ifBlank {
+                        if (hasNewerRelease) {
+                            "A newer Studio version is available. Open Update Center to download and install it."
+                        } else {
+                            "This release includes the latest Studio improvements and fixes."
+                        }
+                    }
+                    Text(notes, modifier = androidx.compose.ui.Modifier.padding(top = 8.dp))
+                    if (isMandatoryUpdate) {
+                        Text(
+                            "This version is no longer supported. Install the required update to continue using Studio.",
+                            modifier = androidx.compose.ui.Modifier.padding(top = 8.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (isMandatoryUpdate) {
+                            showReleaseNotice = false
+                            forceUpdateCenter = true
+                        } else if (hasNewerRelease) {
+                            dismissReleaseNotice()
+                            showUpdateCenter = true
+                            navController.navigate(SETTINGS_ROUTE) { launchSingleTop = true }
+                        } else {
+                            dismissReleaseNotice()
+                        }
+                    },
+                ) {
+                    Text(if (isMandatoryUpdate || hasNewerRelease) "Open Update Center" else "Got it")
+                }
+            },
+            dismissButton = {
+                if (!isMandatoryUpdate) {
+                    TextButton(onClick = { dismissReleaseNotice() }) { Text("Later") }
+                }
+            },
+        )
     }
     if (showUnsavedWarning) {
         AlertDialog(

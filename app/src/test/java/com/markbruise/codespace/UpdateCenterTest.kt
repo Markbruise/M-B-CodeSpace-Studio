@@ -41,6 +41,28 @@ class UpdateCenterTest {
         assertEquals("https://github.com/Markbruise/M-B-CodeSpace-Studio/releases/tag/v2.3.4", manifest.releaseNotesUrl)
         assertTrue(manifest.isNewerThan("2.3.3"))
         assertFalse(manifest.isNewerThan("2.3.4"))
+        assertTrue(manifest.isNewerThan("2.3.3-testing"))
+    }
+
+    @Test
+    fun manifestCarriesReleaseNotesAndEnforcesOnlyDeclaredMinimumVersion() {
+        val manifest = UpdateCenterRepository.parseManifest(
+            """{"schemaVersion":1,"version":"2.4.0","minimumSupportedVersion":"2.4.0","releaseNotes":"Fixed startup crash and improved editor stability.","apk":{"name":"app-release.apk","sha256":"$DIGEST"},"projectTemplates":{"name":"project-templates.json","sha256":"$DIGEST"},"aiProviderCatalog":{"name":"ai-provider-catalog.json","sha256":"$DIGEST"}}""",
+        )
+
+        assertEquals("Fixed startup crash and improved editor stability.", manifest.releaseNotes)
+        assertTrue(manifest.isMandatoryFor("2.3.9"))
+        assertFalse(manifest.isMandatoryFor("2.4.0"))
+        assertFalse(manifest.isMandatoryFor("2.4.1"))
+    }
+
+    @Test
+    fun manifestRejectsMinimumVersionNewerThanRelease() {
+        assertThrows(IOException::class.java) {
+            UpdateCenterRepository.parseManifest(
+                """{"schemaVersion":1,"version":"2.4.0","minimumSupportedVersion":"2.5.0","apk":{"name":"app-release.apk","sha256":"$DIGEST"},"projectTemplates":{"name":"project-templates.json","sha256":"$DIGEST"},"aiProviderCatalog":{"name":"ai-provider-catalog.json","sha256":"$DIGEST"}}""",
+            )
+        }
     }
 
     @Test
