@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,7 +65,8 @@ fun AiStudioScreen(
         try {
             files.clear()
             files.addAll(withContext(Dispatchers.IO) { projectStore.listFiles() })
-        } catch (error: IOException) {
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
             errorMessage = error.message ?: "Could not load project files."
         } finally {
             loadingFiles = false
@@ -128,7 +130,8 @@ fun AiStudioScreen(
                                 }
                                 fileContext = contents
                                 contextRevision += 1
-                            } catch (error: IOException) {
+                            } catch (error: Exception) {
+                                if (error is CancellationException) throw error
                                 errorMessage = error.message ?: "Could not read the selected file."
                             } finally {
                                 busy = false
@@ -161,7 +164,8 @@ fun AiStudioScreen(
                                 pendingGeneratedFiles = AiGeneratedProjectParser.parse(response)
                                 errorMessage = null
                                 confirmGeneratedProject = true
-                            } catch (error: IOException) {
+                            } catch (error: Exception) {
+                                if (error is CancellationException) throw error
                                 errorMessage = error.message ?: "Could not read the generated project files."
                             }
                         },
@@ -190,7 +194,8 @@ fun AiStudioScreen(
                                     contextRevision += 1
                                     infoMessage = "Saved $path. Review changes in the workspace before running it."
                                     onProjectFilesChanged()
-                                } catch (error: IOException) {
+                                } catch (error: Exception) {
+                                    if (error is CancellationException) throw error
                                     errorMessage = error.message ?: "Could not save the edited file."
                                 } finally {
                                     busy = false
@@ -256,7 +261,8 @@ fun AiStudioScreen(
                                     confirmGeneratedProject = false
                                     infoMessage = "Created ${generatedFiles.size} files in $generatedFolderName."
                                     onProjectFilesChanged()
-                                } catch (error: IOException) {
+                                } catch (error: Exception) {
+                                    if (error is CancellationException) throw error
                                     errorMessage = error.message ?: "Could not create the generated files."
                                 } finally {
                                     busy = false
