@@ -26,7 +26,11 @@ data class RemoteUpdateManifest(
     val apk: UpdateAsset,
     val projectTemplates: UpdateAsset,
     val aiProviderCatalog: UpdateAsset,
+    val minimumSupportedVersion: String? = null,
+    val releaseNotes: String = "",
 ) {
+    fun isMandatoryFor(versionName: String): Boolean =
+        minimumSupportedVersion?.let { compareExtensionVersions(it, versionName) > 0 } == true
     val releaseNotesUrl: String
         get() = "$RELEASES_ROOT/tag/v$version"
 
@@ -125,10 +129,14 @@ class GitHubReleaseUpdateRemote : UpdateCenterRemote {
             throw IOException("The update manifest failed GitHub's SHA-256 integrity check.")
         }
         val manifestText = bytes.toString(Charsets.UTF_8)
-        if (UpdateCenterRepository.parseManifest(manifestText).version != tag.removePrefix("v")) {
+        val verifiedManifest = UpdateCenterRepository.parseManifest(manifestText)
+        if (verifiedManifest.version != tag.removePrefix("v")) {
             throw IOException("The update manifest version did not match the GitHub release tag.")
         }
-        return manifestText
+        // Release notes are fetched from GitHub's release metadata, not interpreted as executable content.
+        return JSONObject(manifestText)
+            .put("releaseNotes", release.optString("body").take(MAX_RELEASE_NOTES_CHARS))
+            .toString()
     }
 
     override fun download(url: String, maximumBytes: Int): ByteArray {
@@ -328,6 +336,7 @@ class GitHubReleaseUpdateRemote : UpdateCenterRemote {
         const val MAX_METADATA_BYTES = 1024 * 1024
         const val MAX_DOWNLOAD_BYTES = 128 * 1024 * 1024
         const val MAX_RELEASE_ASSETS = 100
+        const val MAX_RELEASE_NOTES_CHARS = 6_000
         const val NETWORK_TIMEOUT_MILLIS = 15_000
         const val MAX_REDIRECTS = 3
         const val USER_AGENT = "M-B-CodeSpace-Studio/0.1"
@@ -362,7 +371,7 @@ class UpdateCenterRepository(
     fun checkIfDue(currentVersion: String): RemoteUpdateManifest? {
         val state = readState()
         if (!isUpdateCheckDue(state, nowMillis())) {
-            return state.availableVersion?.let { readManifestFromState() }
+            return readManifestFromState()
         }
         return checkForUpdates(currentVersion)
     }
@@ -666,6 +675,14 @@ class UpdateCenterRepository(
                     apk = parseAsset(json.getJSONObject("apk"), "app-release.apk"),
                     projectTemplates = parseAsset(json.getJSONObject("projectTemplates"), "project-templates.json"),
                     aiProviderCatalog = parseAsset(json.getJSONObject("aiProviderCatalog"), "ai-provider-catalog.json"),
+                    minimumSupportedVersion = json.optString("minimumSupportedVersion")
+                        .takeIf(String::isNotBlank)
+                        ?.also {
+                            if (!VERSION.matches(it) || compareExtensionVersions(it, version) > 0) {
+                                throw IOException("The minimum supported Studio version is invalid.")
+                            }
+                        },
+                    releaseNotes = json.optString("releaseNotes").take(MAX_RELEASE_NOTES_CHARS),
                 )
             } catch (error: JSONException) {
                 throw IOException("The remote update manifest is missing required fields.", error)
@@ -884,6 +901,8 @@ private fun RemoteUpdateManifest.toJson(): JSONObject =
         .put("apk", apk.toJson())
         .put("projectTemplates", projectTemplates.toJson())
         .put("aiProviderCatalog", aiProviderCatalog.toJson())
+        .put("minimumSupportedVersion", minimumSupportedVersion)
+        .put("releaseNotes", releaseNotes)
 
 private fun UpdateAsset.toJson(): JSONObject =
     JSONObject().put("name", name).put("sha256", sha256)
