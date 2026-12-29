@@ -65,11 +65,13 @@ class EditorPerformanceBaselineTest {
             }
             sizes.forEach { size ->
                 val source = buildString(size) { repeat(size) { append('x') } }
+                val loadStart = SystemClock.elapsedRealtimeNanos()
                 instrumentation.runOnMainSync { editor.setText(source) }
                 instrumentation.waitForIdleSync()
+                val loadMillis =
+                    (SystemClock.elapsedRealtimeNanos() - loadStart) / 1_000_000.0
 
                 instrumentation.runOnMainSync {
-                    val loadMillis = 0.0
                     val cursorColumn = size / 2
                     assertTrue(cursorColumn >= 0)
                     assertTrue(cursorColumn <= editor.text.length)
@@ -88,7 +90,7 @@ class EditorPerformanceBaselineTest {
                     val memoryInfo = Debug.MemoryInfo()
                     Debug.getMemoryInfo(memoryInfo)
                     measurements +=
-                        "chars=$size editMs=$editMillis pssKb=${memoryInfo.totalPss}"
+                        "chars=$size loadMs=$loadMillis editMs=$editMillis pssKb=${memoryInfo.totalPss}"
                 }
             }
         }
